@@ -18,10 +18,17 @@ DMLERR_NO_ERROR = 0
 class Win32DDEClient:
     """Minimal native Windows DDEML client using user32.dll (zero Excel dependency)."""
 
+    user32: Any
+    id_inst: Any
+    _msg: Any
+    hconv: ctypes.c_void_p | None
+    service_name: str | None
+    _str_handles: dict[str, ctypes.c_void_p]
+
     def __init__(self) -> None:
         if sys.platform != "win32":
             raise RuntimeError("Windows DDE is only supported on Windows.")
-        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
         self._setup_signatures()
         self.id_inst = wintypes.DWORD(0)
         cb_factory = ctypes.WINFUNCTYPE
