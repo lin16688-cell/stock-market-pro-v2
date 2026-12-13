@@ -190,7 +190,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     @api_app.get("/api/v2/symbols", tags=["market"])
     async def search_symbols(
         q: str = Query(default="", max_length=32),
-        limit: int = Query(default=50, ge=1, le=500),
+        limit: int = Query(default=50, ge=1, le=5000),
         _auth: dict[str, object] = Depends(require_auth),
     ) -> dict[str, Any]:
         items = warehouse.search_symbols(q, limit=limit)
