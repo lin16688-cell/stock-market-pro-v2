@@ -11,6 +11,7 @@ __pycache__/
 node_modules/
 apps/web/dist/
 apps/web/.vite/
+apps/web/public/snapshot/
 *.tsbuildinfo
 
 # Local runtime data & secrets (never commit warehouse or credentials)

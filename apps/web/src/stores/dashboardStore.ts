@@ -264,6 +264,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   drawings: [],
 
   bootstrap: async () => {
+    await mainChannelClient.resolveEndpoint();
     if (!_hubWired) {
       _hubWired = true;
       mainChannelClient.onConnectionChange((connectionState) => set({ connectionState }));

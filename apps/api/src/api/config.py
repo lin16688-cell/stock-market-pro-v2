@@ -19,6 +19,9 @@ class ApiSettings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:8765",
         "http://localhost:8765",
+        "http://127.0.0.1:8766",
+        "http://localhost:8766",
+        "https://lin16688-cell.github.io",
     ]
     # Cloudflare Access Zero Trust settings (for remote requests via Named Tunnel)
     cf_access_team_domain: str = ""
