@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+/* 100% 承襲原網站（stock-market-pro-dashboard）深色金融終端設計 Token */
+@theme {
+  --font-sans: "Noto Sans TC", "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-terminal-bg: #0b0e14;
+  --color-terminal-panel: #131722;
+  --color-terminal-panel-hover: #1a202e;
+  --color-terminal-border: #232936;
+  --color-terminal-text: #d1d4dc;
+  --color-terminal-muted: #787b86;
+  --color-terminal-up: #ef4444;
+  --color-terminal-up-bg: rgba(239, 68, 68, 0.14);
+  --color-terminal-down: #10b981;
+  --color-terminal-down-bg: rgba(16, 185, 129, 0.14);
+  --color-terminal-accent: #2962ff;
+}
+
+:root {
+  color-scheme: dark;
+  --limit-up-bg: #ef4444;
+  --limit-up-text: #ffffff;
+  --limit-down-bg: #10b981;
+  --limit-down-text: #ffffff;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-terminal-bg);
+  color: var(--color-terminal-text);
+}

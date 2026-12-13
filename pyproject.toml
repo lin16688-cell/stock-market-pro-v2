@@ -1,0 +1,91 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stock-market-pro-v2"
+version = "2.0.0-alpha.0"
+description = "Modular Taiwan Stock Market Pro Dashboard v2"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.28.0",
+    "certifi>=2024.8.30",
+    "numpy>=2.1.0",
+    "duckdb>=1.1.3",
+    "pyarrow>=18.0.0",
+    "pyjwt[crypto]>=2.10.0",
+    "tzdata>=2024.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+]
+
+[tool.setuptools]
+packages = [
+    "shared_contracts",
+    "storage",
+    "data_pipeline",
+    "data_pipeline.providers",
+    "quant_engine",
+    "quant_engine.indicators",
+    "api",
+    "desktop_agent",
+]
+
+[tool.setuptools.package-dir]
+shared_contracts = "packages/shared-contracts/src/shared_contracts"
+storage = "packages/storage/src/storage"
+data_pipeline = "packages/data-pipeline/src/data_pipeline"
+"data_pipeline.providers" = "packages/data-pipeline/src/data_pipeline/providers"
+quant_engine = "packages/quant-engine/src/quant_engine"
+"quant_engine.indicators" = "packages/quant-engine/src/quant_engine/indicators"
+api = "apps/api/src/api"
+desktop_agent = "apps/desktop-agent/src/desktop_agent"
+
+[tool.pytest.ini_options]
+pythonpath = [
+    "packages/shared-contracts/src",
+    "packages/storage/src",
+    "packages/data-pipeline/src",
+    "packages/quant-engine/src",
+    "apps/api/src",
+    "apps/desktop-agent/src",
+]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+src = [
+    "packages/shared-contracts/src",
+    "packages/storage/src",
+    "packages/data-pipeline/src",
+    "packages/quant-engine/src",
+    "apps/api/src",
+    "apps/desktop-agent/src",
+    "tests",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+mypy_path = "packages/shared-contracts/src:packages/storage/src:packages/data-pipeline/src:packages/quant-engine/src:apps/api/src:apps/desktop-agent/src"

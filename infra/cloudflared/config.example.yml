@@ -1,0 +1,16 @@
+# Cloudflare Named Tunnel 設定範本（免公開隨機網址、免自動推 Git）
+# 使用前請將 <YOUR_TUNNEL_UUID> 與 your-domain.com 替換為您的實際值
+# 憑證檔存放於 %USERPROFILE%\.cloudflared\<YOUR_TUNNEL_UUID>.json（絕不提交至 Git）
+
+tunnel: <YOUR_TUNNEL_UUID>
+credentials-file: C:\Users\USER\.cloudflared\<YOUR_TUNNEL_UUID>.json
+
+ingress:
+  # 單一固定 API 與 WebSocket 主通道（由 Cloudflare Access 保護）
+  - hostname: stock-api.your-domain.com
+    service: http://127.0.0.1:8765
+    originRequest:
+      noTLSVerify: false
+      keepAliveTimeout: 90s
+      http2Origin: false
+  - service: http_status:404
