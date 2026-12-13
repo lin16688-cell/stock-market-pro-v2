@@ -496,14 +496,27 @@ function computeBbpRsiTS(h: Float64Array, l: Float64Array, c: Float64Array) {
     const sens = maxBbp !== 0 ? 40 / maxBbp : 1;
     const bbpAsRsi = 50 + bbpPct[i] * sens;
     const prevAs = i > 0 ? items[i - 1].bbpAsRsi : bbpAsRsi;
+    const prevR1 = i > 0 ? items[i - 1].rsi1 : r1[i];
+    const prevBull = i > 0 ? bullP[i - 1] : bullP[i];
+    const cond1 =
+      i > 0 && ((r1[i] > prevR1 && bbpAsRsi > prevAs) || ((r1[i] > 50 || bbpAsRsi > 50) && r1[i] > prevR1));
+    const cond2 =
+      !cond1 &&
+      i > 0 &&
+      ((r1[i] > prevR1 && bbpAsRsi > prevAs) || ((r1[i] < 50 || bbpAsRsi < 50) && r1[i] < prevR1));
     items.push({
       rsi1: roundN(r1[i], 2),
       rsi2: roundN(r2[i], 2),
       bbpAsRsi: roundN(bbpAsRsi, 2),
+      bullPower: roundN(bullP[i], 4),
+      bearPower: roundN(bearP[i], 4),
       plot11: r1[i] > 50 && bbpAsRsi > 50,
+      plot12: i > 0 && bullP[i] > prevBull && r1[i] > 50 && bbpAsRsi > prevAs,
       plot14: r1[i] > r2[i] && bbpAsRsi > 50,
       plot20: i > 0 && c[i] > emaVal[i] && bbpAsRsi > 50 && bbpAsRsi > prevAs && r1[i] > 50,
       plot21: i > 0 && c[i] < emaVal[i] && bbpAsRsi < 50 && bbpAsRsi < prevAs && r1[i] < 50,
+      cond1,
+      cond2,
     });
   }
   return items;

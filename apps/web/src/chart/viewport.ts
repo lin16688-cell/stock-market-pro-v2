@@ -20,6 +20,7 @@ export interface ChartViewport {
   barStep: number;
   barWidth: number;
   mainPane: PaneRect;
+  pricePlotBottom: number;
   subPanes: PaneRect[];
   priceMin: number;
   priceMax: number;
@@ -52,9 +53,13 @@ export function computeChartViewport(params: {
   const bottomAxisH = 22;
   const usableH = Math.max(120, height - topPad - bottomAxisH);
 
-  const subRatio = subPaneCount === 0 ? 0 : subPaneCount === 1 ? 0.24 : 0.36;
+  const subRatio = subPaneCount === 0 ? 0 : subPaneCount === 1 ? 0.24 : subPaneCount === 2 ? 0.37 : 0.45;
   const mainH = Math.floor(usableH * (1 - subRatio));
   const mainPane: PaneRect = { id: 'main', top: topPad, height: mainH, bottom: topPad + mainH };
+  // Reserve 34px dedicated bottom lanes inside mainPane so candles never overlap 7-trend / signal / V44 ↑ lanes
+  const bottomLaneReserve = Math.min(34, Math.floor(mainH * 0.16));
+  const pricePlotH = Math.max(60, mainH - bottomLaneReserve);
+  const pricePlotBottom = mainPane.top + pricePlotH;
 
   const subPanes: PaneRect[] = [];
   if (subPaneCount > 0) {
@@ -107,10 +112,10 @@ export function computeChartViewport(params: {
   };
   const priceToY = (price: number) => {
     const ratio = (priceMax - price) / Math.max(1e-9, priceMax - priceMin);
-    return mainPane.top + ratio * mainPane.height;
+    return mainPane.top + ratio * pricePlotH;
   };
   const yToPrice = (y: number) => {
-    const ratio = (y - mainPane.top) / Math.max(1, mainPane.height);
+    const ratio = (y - mainPane.top) / Math.max(1, pricePlotH);
     return priceMax - ratio * (priceMax - priceMin);
   };
 
@@ -127,6 +132,7 @@ export function computeChartViewport(params: {
     barStep,
     barWidth,
     mainPane,
+    pricePlotBottom,
     subPanes,
     priceMin,
     priceMax,

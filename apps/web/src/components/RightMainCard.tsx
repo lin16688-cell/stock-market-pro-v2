@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { mainChannelClient } from '@/data-hub/client';
 import { getTwLimitState } from '@/shared/marketRules';
 import { RightCardMode, useDashboardStore } from '@/stores/dashboardStore';
 import { InstitutionalChartPanel } from './ChipsCharts';
@@ -13,20 +14,32 @@ const MODE_LABELS: Array<{ value: RightCardMode; label: string }> = [
   { value: 'screener', label: '智慧選股 & 投資報告' },
 ];
 
-const DEFAULT_SHOWCASE = [
-  { symbol: 'TAIEX', name: '加權指數', market: 'idx' },
-  { symbol: 'TPEX', name: '櫃買指數', market: 'idx' },
-  { symbol: 'FITXN*1', name: '台指期近全', market: 'fut' },
-  { symbol: '2330', name: '台積電', market: 'tse' },
-  { symbol: '2317', name: '鴻海', market: 'tse' },
-  { symbol: '2454', name: '聯發科', market: 'tse' },
+const DEFAULT_SECTIONS: Array<{ title: string; items: Array<{ symbol: string; name: string; market: string }> }> = [
+  {
+    title: '指數',
+    items: [
+      { symbol: 'TAIEX', name: '加權指數', market: 'idx' },
+      { symbol: 'TPEX', name: '櫃買指數', market: 'idx' },
+      { symbol: 'FITXN*1', name: '台指期近全', market: 'fut' },
+    ],
+  },
+  {
+    title: '熱門權值 / ETF',
+    items: [
+      { symbol: '2330', name: '台積電', market: 'tse' },
+      { symbol: '2317', name: '鴻海', market: 'tse' },
+      { symbol: '2454', name: '聯發科', market: 'tse' },
+      { symbol: '0050', name: '元大台灣50', market: 'tse' },
+      { symbol: '0056', name: '元大高股息', market: 'tse' },
+    ],
+  },
 ];
 
 export function RightMainCard() {
   const {
+    currentSymbol,
     rightCardMode,
     setRightCardMode,
-    investReportExpanded,
     setInvestReportExpanded,
     xqGroups,
     selectedXqGroupIdx,
@@ -61,33 +74,84 @@ export function RightMainCard() {
   const [sensitivity, setSensitivity] = useState<'strict' | 'normal' | 'loose'>('normal');
   const [screenerSubTab, setScreenerSubTab] = useState<'scan' | 'report' | 'history'>('scan');
   const [condModalOpen, setCondModalOpen] = useState(false);
+  const [cardFontPct, setCardFontPct] = useState(100);
 
   const activeGroup = xqGroups[selectedXqGroupIdx];
-  const displayRows =
-    rightCardMode === 'watchlist'
-      ? watchlist
-      : rightCardMode === 'xq_groups' && activeGroup?.symbols?.length
-        ? activeGroup.symbols.map((s) => ({ symbol: s.symbol, name: s.name || s.symbol, market: 'tse' }))
-        : DEFAULT_SHOWCASE;
-
   const testedDates = backtestHistory.map((r: any) => String(r.backtestDate || '')).filter(Boolean);
   const btSummary = screenerResult?.backtestSummary;
 
+  const renderQuoteRow = (row: { symbol: string; name: string; market: string }, removable = false) => {
+    const q = liveQuotes[row.symbol];
+    const diff = q && q.prevClose ? q.price - q.prevClose : null;
+    const pct = q && q.prevClose ? ((q.price - q.prevClose) / q.prevClose) * 100 : null;
+    const lim = q && q.prevClose ? getTwLimitState(q.price, q.prevClose, row.symbol, row.market) : 'none';
+    const isActive = row.symbol === currentSymbol;
+    const dec = q && q.price >= 100 ? 1 : 2;
+    return (
+      <tr
+        key={row.symbol}
+        onClick={() => void selectSymbol(row.symbol, row.name, row.market)}
+        className={`cursor-pointer border-b border-terminal-border/35 transition-colors ${
+          isActive ? 'bg-blue-500/15' : 'hover:bg-terminal-panel-hover'
+        }`}
+      >
+        <td className="py-1 pr-1 truncate text-left">
+          <span className="font-bold text-white">{row.symbol}</span>{' '}
+          <span className="font-sans text-slate-300">{row.name}</span>
+          {removable && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                void toggleWatchlist(row.symbol, row.name, row.market);
+              }}
+              className="ml-1 text-red-400 text-[10px]"
+            >
+              ✕
+            </button>
+          )}
+        </td>
+        <td className="text-right">
+          <span
+            className={`px-1 rounded ${
+              lim === 'up'
+                ? 'limit-up-pill'
+                : lim === 'down'
+                  ? 'limit-down-pill'
+                  : diff != null && diff < 0
+                    ? 'text-terminal-down'
+                    : 'text-terminal-up'
+            }`}
+          >
+            {q ? q.price.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : '--'}
+          </span>
+        </td>
+        <td className={`text-right ${diff != null && diff < 0 ? 'text-terminal-down' : 'text-terminal-up'}`}>
+          {diff != null ? `${diff >= 0 ? '▲+' : '▼'}${diff.toFixed(dec)}` : '--'}
+        </td>
+        <td className={`text-right ${pct != null && pct < 0 ? 'text-terminal-down' : 'text-terminal-up'}`}>
+          {pct != null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '--'}
+        </td>
+        <td className="text-right text-slate-300 truncate">
+          {q ? Math.round(q.volume).toLocaleString() : '--'}
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div
-      className={`bg-terminal-panel border border-terminal-border rounded-lg flex flex-col overflow-hidden ${
-        investReportExpanded ? 'flex-1 min-h-[540px]' : 'min-h-[290px] max-h-[395px]'
-      }`}
+      style={{ fontSize: `${cardFontPct}%` }}
+      className="flex-1 min-h-0 bg-terminal-panel border border-terminal-border rounded-xl flex flex-col overflow-hidden shadow-xl"
     >
-      {/* Header Toolbar */}
-      <div className="px-2.5 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-1.5 text-xs">
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-red-500" />
+      {/* Header Toolbar (100% match to original v1 rightCard0 header + font zoom!) */}
+      <div className="px-2.5 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-1 text-xs shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
           <select
             aria-label="右側主卡模式"
             value={rightCardMode}
             onChange={(e) => setRightCardMode(e.target.value as RightCardMode)}
-            className="bg-terminal-bg border border-terminal-border rounded px-2 py-0.5 text-xs font-semibold text-white"
+            className="bg-terminal-bg border border-terminal-border rounded px-1.5 py-0.5 text-xs font-bold text-white max-w-[140px]"
           >
             {MODE_LABELS.map((m) => (
               <option key={m.value} value={m.value}>
@@ -97,10 +161,14 @@ export function RightMainCard() {
           </select>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => setRightCardMode('global')}
-            className="px-2 py-0.5 rounded bg-slate-800 border border-terminal-border text-[11px] text-sky-300 hover:bg-slate-700"
+            className={`px-1.5 py-0.5 rounded border text-[10.5px] ${
+              rightCardMode === 'global'
+                ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                : 'bg-terminal-bg border-terminal-border text-sky-300 hover:bg-slate-800'
+            }`}
           >
             🌐 國際報價
           </button>
@@ -111,28 +179,47 @@ export function RightMainCard() {
               setInvestReportExpanded(false);
               void runScreener('all', sensitivity, btDate || null);
             }}
-            className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[11px] text-amber-300 hover:bg-amber-500/25"
+            className={`px-1.5 py-0.5 rounded border text-[10.5px] ${
+              rightCardMode === 'screener'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                : 'bg-amber-500/10 border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
+            }`}
           >
             ⚡ 智慧選股
           </button>
+          <span className="inline-flex items-center rounded border border-terminal-border bg-[#0b0e14] overflow-hidden text-[10px] font-mono">
+            <button onClick={() => setCardFontPct((p) => Math.max(85, p - 5))} className="px-1 py-0.5 text-slate-300 hover:bg-slate-800">－</button>
+            <span className="px-1 text-amber-300 border-x border-terminal-border">{cardFontPct}%</span>
+            <button onClick={() => setCardFontPct((p) => Math.min(125, p + 5))} className="px-1 py-0.5 text-slate-300 hover:bg-slate-800">＋</button>
+          </span>
         </div>
       </div>
 
       {/* Mode Body */}
-      <div className="flex-1 overflow-y-auto px-2 py-1.5">
-        {rightCardMode === 'xq_groups' && xqGroups.length > 0 && (
-          <div className="mb-1.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5">
+        {rightCardMode === 'xq_groups' && (
+          <div className="flex items-center gap-1.5 mb-1.5">
             <select
               value={selectedXqGroupIdx}
               onChange={(e) => setSelectedXqGroupIdx(Number(e.target.value))}
-              className="w-full bg-terminal-bg border border-terminal-border rounded px-2 py-1 text-xs text-amber-300"
+              className="flex-1 bg-terminal-bg border border-terminal-border rounded px-2 py-0.5 text-[11px] font-semibold text-amber-300"
             >
-              {xqGroups.map((g) => (
-                <option key={g.index} value={g.index}>
-                  {g.name} ({g.count})
-                </option>
-              ))}
+              {xqGroups.length > 0 ? (
+                xqGroups.map((g) => (
+                  <option key={g.index} value={g.index}>
+                    == {g.name} == ({g.count})
+                  </option>
+                ))
+              ) : (
+                <option value={0}>== 熱門精選指標股 == (8)</option>
+              )}
             </select>
+            <button
+              onClick={() => void mainChannelClient.resyncSnapshot()}
+              className="px-2 py-0.5 rounded bg-terminal-bg border border-terminal-border text-[10.5px] text-slate-300 hover:text-white hover:border-sky-400"
+            >
+              重整
+            </button>
           </div>
         )}
 
@@ -153,7 +240,7 @@ export function RightMainCard() {
             </select>
             <table className="w-full table-fixed text-[11px] font-mono tabular-nums">
               <thead>
-                <tr className="text-terminal-muted border-b border-terminal-border">
+                <tr className="text-terminal-muted border-b border-terminal-border text-[10px]">
                   <th className="text-left py-1 w-[40%]">商品</th>
                   <th className="text-right w-[20%]">成交</th>
                   <th className="text-right w-[20%]">漲幅%</th>
@@ -195,7 +282,7 @@ export function RightMainCard() {
             </select>
             <table className="w-full table-fixed text-[11px] font-mono tabular-nums">
               <thead>
-                <tr className="text-terminal-muted border-b border-terminal-border">
+                <tr className="text-terminal-muted border-b border-terminal-border text-[10px]">
                   <th className="text-left py-1 w-[48%]">國際商品</th>
                   <th className="text-right w-[26%]">最新價</th>
                   <th className="text-right w-[26%]">漲幅%</th>
@@ -275,11 +362,7 @@ export function RightMainCard() {
                   </button>
                   <button
                     onClick={() =>
-                      void runScreener(
-                        selectedScreenerConds.length ? 'custom' : 'all',
-                        sensitivity,
-                        btDate || null,
-                      )
+                      void runScreener(selectedScreenerConds.length ? 'custom' : 'all', sensitivity, btDate || null)
                     }
                     className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] hover:bg-blue-500 ml-auto"
                   >
@@ -370,30 +453,18 @@ export function RightMainCard() {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <div className="text-terminal-up font-semibold mb-1">
-                          多方精選 ({investmentReport.bullTop30?.length || 0})
-                        </div>
+                        <div className="text-terminal-up font-semibold mb-1">多方精選 ({investmentReport.bullTop30?.length || 0})</div>
                         {(investmentReport.bullTop30 || []).slice(0, 15).map((r: any) => (
-                          <div
-                            key={r.symbol}
-                            onClick={() => void selectSymbol(r.symbol)}
-                            className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover"
-                          >
+                          <div key={r.symbol} onClick={() => void selectSymbol(r.symbol)} className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover">
                             <span className="text-white truncate">{r.symbol} {r.name}</span>
                             <span className="text-terminal-up">{r.aiScore}</span>
                           </div>
                         ))}
                       </div>
                       <div>
-                        <div className="text-terminal-down font-semibold mb-1">
-                          空方精選 ({investmentReport.bearTop30?.length || 0})
-                        </div>
+                        <div className="text-terminal-down font-semibold mb-1">空方精選 ({investmentReport.bearTop30?.length || 0})</div>
                         {(investmentReport.bearTop30 || []).slice(0, 15).map((r: any) => (
-                          <div
-                            key={r.symbol}
-                            onClick={() => void selectSymbol(r.symbol)}
-                            className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover"
-                          >
+                          <div key={r.symbol} onClick={() => void selectSymbol(r.symbol)} className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover">
                             <span className="text-white truncate">{r.symbol} {r.name}</span>
                             <span className="text-terminal-down">{r.aiScore}</span>
                           </div>
@@ -408,7 +479,7 @@ export function RightMainCard() {
             {screenerSubTab === 'history' && (
               <div className="space-y-1.5 text-[11px] font-mono">
                 {backtestHistory.length === 0 ? (
-                  <div className="text-terminal-muted text-center py-4">尚無歷史回測紀錄（於選股頁選擇回測日期執行即可儲存）</div>
+                  <div className="text-terminal-muted text-center py-4">尚無歷史回測紀錄</div>
                 ) : (
                   backtestHistory.map((rec: any) => (
                     <div key={rec.id} className="bg-terminal-bg border border-terminal-border rounded px-2 py-1 flex items-center justify-between">
@@ -416,15 +487,9 @@ export function RightMainCard() {
                         <div className="text-white font-semibold">{rec.backtestDate} · {rec.mode}</div>
                         <div className="text-terminal-muted text-[10px]">
                           掃描 {rec.summary?.scannedCount} / 命中 {rec.summary?.matchedCount}
-                          {rec.summary?.alpha5Pct != null ? ` · Alpha ${rec.summary.alpha5Pct}%` : ''}
                         </div>
                       </div>
-                      <button
-                        onClick={() => void deleteBacktestRecord(rec.id)}
-                        className="text-red-400 hover:text-red-300 px-1"
-                      >
-                        刪除
-                      </button>
+                      <button onClick={() => void deleteBacktestRecord(rec.id)} className="text-red-400 hover:text-red-300 px-1">刪除</button>
                     </div>
                   ))
                 )}
@@ -432,66 +497,36 @@ export function RightMainCard() {
             )}
           </div>
         ) : (
-          <table className="w-full table-fixed text-xs font-mono tabular-nums">
+          /* 5-Column XQ Quote Table (exact match to original v1 screenshots: 代碼/商品 | 成交 | 漲跌 | 漲幅% | 總量) */
+          <table className="w-full table-fixed text-[11px] font-mono tabular-nums">
             <thead>
               <tr className="text-[10px] text-terminal-muted border-b border-terminal-border">
-                <th className="text-left py-1 w-[40%]">代碼 / 商品</th>
-                <th className="text-right w-[22%]">成交</th>
-                <th className="text-right w-[18%]">漲幅%</th>
-                <th className="text-right w-[20%]">總量</th>
+                <th className="text-left py-1 w-[36%]">代碼 / 商品</th>
+                <th className="text-right w-[16%]">成交</th>
+                <th className="text-right w-[16%]">漲跌</th>
+                <th className="text-right w-[15%]">漲幅%</th>
+                <th className="text-right w-[17%]">總量</th>
               </tr>
             </thead>
             <tbody>
-              {displayRows.map((row) => {
-                const q = liveQuotes[row.symbol];
-                const pct = q && q.prevClose ? ((q.price - q.prevClose) / q.prevClose) * 100 : null;
-                const lim = q && q.prevClose ? getTwLimitState(q.price, q.prevClose, row.symbol, row.market) : 'none';
-                return (
-                  <tr
-                    key={row.symbol}
-                    onClick={() => void selectSymbol(row.symbol, row.name, row.market)}
-                    className="cursor-pointer hover:bg-terminal-panel-hover border-b border-terminal-border/30"
-                  >
-                    <td className="py-1.5 pr-1 truncate text-left">
-                      <span className="font-bold text-white">{row.symbol}</span>{' '}
-                      <span className="font-sans text-terminal-text">{row.name}</span>
-                      {rightCardMode === 'watchlist' && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleWatchlist(row.symbol, row.name, row.market);
-                          }}
-                          className="ml-1 text-red-400 text-[10px]"
-                          title="移出關注"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      <span
-                        className={`px-1 rounded ${
-                          lim === 'up'
-                            ? 'limit-up-pill'
-                            : lim === 'down'
-                              ? 'limit-down-pill'
-                              : pct != null && pct < 0
-                                ? 'text-terminal-down'
-                                : 'text-terminal-up'
-                        }`}
-                      >
-                        {q ? q.price.toFixed(q.price >= 100 ? 1 : 2) : '--'}
-                      </span>
-                    </td>
-                    <td className={`text-right ${pct != null && pct < 0 ? 'text-terminal-down' : 'text-terminal-up'}`}>
-                      {pct != null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '--'}
-                    </td>
-                    <td className="text-right text-terminal-text truncate">
-                      {q ? Math.round(q.volume).toLocaleString() : '--'}
-                    </td>
-                  </tr>
-                );
-              })}
+              {rightCardMode === 'watchlist' ? (
+                watchlist.map((w) => renderQuoteRow(w, true))
+              ) : activeGroup?.symbols?.length ? (
+                activeGroup.symbols.map((s) =>
+                  renderQuoteRow({ symbol: s.symbol, name: s.name || s.symbol, market: 'tse' }),
+                )
+              ) : (
+                DEFAULT_SECTIONS.map((sec) => (
+                  <>
+                    <tr key={`sec-${sec.title}`} className="bg-terminal-bg/80">
+                      <td colSpan={5} className="px-1.5 py-0.5 text-[10px] font-sans font-bold text-amber-300/90 border-b border-terminal-border/60">
+                        {sec.title}
+                      </td>
+                    </tr>
+                    {sec.items.map((it) => renderQuoteRow(it))}
+                  </>
+                ))
+              )}
             </tbody>
           </table>
         )}

@@ -18,6 +18,10 @@
   --color-terminal-accent: #2962ff;
 }
 
+* {
+  box-sizing: border-box;
+}
+
 :root {
   color-scheme: dark;
   --limit-up-bg: #ff1744;
@@ -26,11 +30,18 @@
   --limit-down-text: #0b0e14;
 }
 
+html,
 body {
   font-family: var(--font-sans);
   background-color: var(--color-terminal-bg);
   color: var(--color-terminal-text);
   overflow-x: clip;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Spec-aligned Limit-Up / Limit-Down Glow Pills */
@@ -46,30 +57,29 @@ body {
   box-shadow: 0 0 12px rgba(0, 200, 83, 0.55);
 }
 
-/* ===== Spec-aligned 5-Breakpoint Responsive Matrix (Desktop -> Tablet -> Z Fold 6 Unfolded -> Cover 344px) ===== */
-
-/* 1. Desktop >= 1280px: isolate custom desktop widths */
-@media (min-width: 1280px) {
+/* ===== 100% Original v1 Desktop 100vh Viewport Lock + 5-Breakpoint Matrix ===== */
+@media (min-width: 1280px) and (min-height: 700px) {
+  .desktop-100vh-shell {
+    height: 100vh;
+    overflow: hidden;
+  }
   .desktop-split-left {
-    flex: 0 0 var(--desktop-left-width, 66.5%);
+    flex: 0 0 var(--desktop-left-width, 67.5%);
   }
 }
 
-/* 2. Tablet landscape 1024px ~ 1279px: 61.6% / 37.6% */
 @media (min-width: 1024px) and (max-width: 1279px) {
   .desktop-split-left {
     flex: 0 0 61.6%;
   }
 }
 
-/* 3. Tablet portrait 768px ~ 1023px: 5x2 metrics grid */
 @media (min-width: 768px) and (max-width: 1023px) {
   .header-metrics-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
   }
 }
 
-/* 4. Galaxy Z Fold 6 Unfolded (~690px) 560px ~ 767px: 5x2 metrics + zero horizontal overflow */
 @media (min-width: 560px) and (max-width: 767px) {
   html,
   body {
@@ -81,7 +91,6 @@ body {
   }
 }
 
-/* 5. Galaxy Z Fold 6 Cover Screen (344px) <= 479px: 3-col metrics, 138px selector, 18px price */
 @media (max-width: 479px) {
   html,
   body {
@@ -98,4 +107,20 @@ body {
     font-size: 18px !important;
     line-height: 1.2 !important;
   }
+}
+
+/* Thin custom terminal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0e14;
+}
+::-webkit-scrollbar-thumb {
+  background: #232936;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
 }
