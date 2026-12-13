@@ -104,22 +104,36 @@ class KdjSwingPlugin(IndicatorPlugin):
 
         target_line: list[float | None] = [None] * n
         double_break: list[bool] = [False] * n
-        swing_high = float(np.max(h[-min(n, 60) :]))
-        swing_low = float(np.min(lo[-min(n, 60) :]))
         active_target: float | None = None
+        kd_diff = k_arr - d_arr
 
-        for i in range(confirm * 2, n):
-            piv = i - confirm
-            if j_arr[piv] > j_arr[piv - 1] and j_arr[piv] >= j_arr[piv + 1]:
-                active_target = float(h[piv])
+        # K-D positive peak sets targetPrice; 2*confirmBars+1 K window sets swingHigh/Low
+        swing_high: float | None = None
+        swing_low: float | None = None
+        for i in range(2, n):
+            if kd_diff[i - 1] > kd_diff[i - 2] and kd_diff[i - 1] > kd_diff[i] and kd_diff[i - 1] > 0:
+                active_target = float(h[i - 1])
             target_line[i] = round(active_target, 4) if active_target is not None else None
             if (
                 active_target is not None
                 and c[i] > active_target
                 and c[i - 1] <= active_target
-                and j_arr[i] > d_arr[i]
+                and k_arr[i] > d_arr[i]
             ):
                 double_break[i] = True
+
+            if i >= confirm * 2:
+                piv = i - confirm
+                win = k_arr[piv - confirm : piv + confirm + 1]
+                if k_arr[piv] >= float(np.max(win)):
+                    swing_high = float(c[piv])
+                if k_arr[piv] <= float(np.min(win)):
+                    swing_low = float(c[piv])
+
+        if swing_high is None:
+            swing_high = float(np.max(h[-min(n, 60) :]))
+        if swing_low is None:
+            swing_low = float(np.min(lo[-min(n, 60) :]))
 
         return {
             "swingHigh": round(swing_high, 4),
@@ -271,14 +285,14 @@ class AtrTrailPlugin(IndicatorPlugin):
 
 
 class Mtf3KPlugin(IndicatorPlugin):
-    """Module 6: 3K Multi-Timeframe Entry Flow (now unified into backend & screener)."""
+    """Module 6: 3K Multi-Timeframe Entry Flow (1D outside-bar -> 1H breakout -> 5M impulse & retest)."""
 
     id = "mtf_3k"
     name = "3K 多週期進場流程"
     category = "signal"
 
     def default_params(self) -> dict[str, Any]:
-        return {"lookback": 20, "adj": True}
+        return {"lookback": 20, "retestTolPct": 0.2, "atrMult": 1.3, "adj": True}
 
     def compute(self, bars: list[dict[str, Any]], params: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = {**self.default_params(), **(params or {})}
@@ -291,29 +305,56 @@ class Mtf3KPlugin(IndicatorPlugin):
                 "step3Trigger": False,
                 "t1": None,
                 "t2": None,
+                "refBuy": None,
             }
 
-        lb = int(cfg["lookback"])
+        atr14 = wilder_atr(h, lo, c, 14)
+        lb = min(int(cfg["lookback"]), n - 2)
+        retest_tol = float(cfg["retestTolPct"]) / 100.0
+        atr_mult = float(cfg["atrMult"])
+
+        # Step 1: 1D outside-bar bullish reversal (H > prevH & L < prevL & C > prevL) or swing low sweep
+        step1_idx = -1
+        for i in range(max(1, n - lb), n):
+            is_outside_rev = h[i] > h[i - 1] and lo[i] < lo[i - 1] and c[i] > lo[i - 1]
+            if is_outside_rev:
+                step1_idx = i
         prior_low = float(np.min(lo[-lb - 2 : -2]))
         recent_low = float(np.min(lo[-3:]))
-        step1 = bool(recent_low < prior_low and c[-1] > prior_low)
-        step2 = bool(lo[-2] <= recent_low * 1.005 and c[-2] > o[-2])
-        step3 = bool(step1 and c[-1] > o[-1] and c[-1] > h[-2])
-        risk = max(float(c[-1] - recent_low), float(c[-1]) * 0.01)
+        step1 = step1_idx >= 0 or bool(recent_low < prior_low and c[-1] > prior_low)
+
+        # Step 2: Breakout confirmation T2 = max(H, prevH)
+        ref_idx = step1_idx if step1_idx >= 1 else n - 2
+        t1 = float(h[ref_idx - 1])
+        t2 = float(max(h[ref_idx], h[ref_idx - 1]))
+        step2 = bool(
+            step1 and (float(np.max(c[ref_idx:])) >= t1 or (lo[-2] <= recent_low * 1.005 and c[-2] > o[-2]))
+        )
+
+        # Step 3: 4-bar impulse (>=2 red bars & range >= 1.3 * ATR14) + retest zone refBuy*(1+0.2%)
+        red_4 = sum(1 for k in range(n - 4, n) if c[k] > o[k])
+        span_4 = float(np.max(h[n - 4 : n]) - np.min(lo[n - 4 : n]))
+        atr_last = float(atr14[-1]) if not np.isnan(atr14[-1]) else float(c[-1]) * 0.015
+        impulse_ok = red_4 >= 2 and span_4 >= atr_mult * atr_last
+        ref_buy = float(lo[n - 4]) * (1.0 + retest_tol)
+        step3 = bool(step2 and impulse_ok and c[-1] >= ref_buy and c[-1] > o[-1])
+
         return {
             "step1Direction": step1,
             "step2Sweep": step2,
             "step3Trigger": step3,
             "sweepLow": round(recent_low, 4),
-            "t1": round(float(c[-1]) + risk * 1.5, 4),
-            "t2": round(float(c[-1]) + risk * 2.5, 4),
+            "refBuy": round(ref_buy, 4),
+            "t1": round(t1, 4),
+            "t2": round(t2, 4),
+            "impulseRedBars": red_4,
         }
 
 
 class BestAutoMaPlugin(IndicatorPlugin):
     """
-    Module 7: V44 Auto Best Moving Average Optimizer (vectorized NumPy + warmup preservation).
-    Fixes v1 optMode=0 falsy bug and warmup truncation bug.
+    Module 7: V44 Auto Best Moving Average Optimizer (vectorized NumPy + Plateau Representative).
+    Spec plateau rules: trades>=10, ret>=80% best, winRate>=best-5%, >=5 consecutive periods -> median.
     """
 
     id = "best_auto_ma"
@@ -326,7 +367,11 @@ class BestAutoMaPlugin(IndicatorPlugin):
             "maxPeriod": 240,
             "step": 5,
             "optMode": 1,  # 0=stable, 1=winRate, 2=totalReturn
+            "usePlateau": True,
+            "direction": "long",  # long | short | both
             "windowBars": 750,
+            "startDate": None,
+            "endDate": None,
             "adj": True,
         }
 
@@ -341,6 +386,7 @@ class BestAutoMaPlugin(IndicatorPlugin):
                 "totalReturnPct": 0.0,
                 "trades": 0,
                 "holding": "flat",
+                "isPlateau": False,
                 "series": [],
             }
 
@@ -348,43 +394,92 @@ class BestAutoMaPlugin(IndicatorPlugin):
         max_p = min(int(cfg["maxPeriod"]), n - 5)
         step = max(1, int(cfg["step"]))
         opt_mode = int(cfg["optMode"]) if cfg.get("optMode") is not None else 1
+        use_plateau = bool(cfg.get("usePlateau", True))
+        direction = str(cfg.get("direction") or "long")
+
+        # Optional custom start/end date slicing while keeping prior bars as MA warmup
         win_start = max(0, n - int(cfg["windowBars"]))
+        win_end = n
+        if cfg.get("startDate"):
+            sd = str(cfg["startDate"])
+            for i, b in enumerate(bars):
+                if str(b.get("tradeDate", "")) >= sd:
+                    win_start = i
+                    break
+        if cfg.get("endDate"):
+            ed = str(cfg["endDate"])
+            for i in range(n - 1, -1, -1):
+                if str(bars[i].get("tradeDate", "")) <= ed:
+                    win_end = i + 1
+                    break
 
         csum = np.concatenate(([0.0], np.cumsum(c, dtype=np.float64)))
         candidates = list(range(min_p, max_p + 1, step))
         if not candidates:
             candidates = [min(20, max(2, n // 3))]
 
-        best_score = -1e18
-        best_result: dict[str, Any] | None = None
+        evaluated: list[dict[str, Any]] = []
 
         for p in candidates:
             ma_arr = (csum[p:] - csum[:-p]) / p  # aligned to index p-1 .. n-1
             eval_start = max(win_start, p)
-            if eval_start >= n - 1:
+            if eval_start >= win_end - 1:
                 continue
 
-            holding = False
+            pos = 0  # 0=flat, 1=long, -1=short
             entry = 0.0
             wins = 0
             trades = 0
             cum_ret = 1.0
-            for idx in range(eval_start, n):
+            buy_idx: list[int] = []
+            sell_idx: list[int] = []
+            for idx in range(eval_start, win_end):
                 ma_now = float(ma_arr[idx - p + 1])
                 ma_prev = float(ma_arr[idx - p])
                 c_now, c_prev = float(c[idx]), float(c[idx - 1])
-                if not holding and c_now > ma_now and c_prev <= ma_prev:
-                    holding = True
-                    entry = c_now
-                elif holding and c_now < ma_now and c_prev >= ma_prev:
+                cross_up = c_now > ma_now and c_prev <= ma_prev
+                cross_dn = c_now < ma_now and c_prev >= ma_prev
+
+                if pos == 0:
+                    if cross_up and direction in ("long", "both"):
+                        pos = 1
+                        entry = c_now
+                        buy_idx.append(idx)
+                    elif cross_dn and direction in ("short", "both"):
+                        pos = -1
+                        entry = c_now
+                        sell_idx.append(idx)
+                elif pos == 1 and cross_dn:
                     ret = (c_now - entry) / entry if entry > 0 else 0.0
                     cum_ret *= 1.0 + ret
                     trades += 1
                     if ret > 0:
                         wins += 1
-                    holding = False
+                    sell_idx.append(idx)
+                    if direction == "both":
+                        pos = -1
+                        entry = c_now
+                    else:
+                        pos = 0
+                elif pos == -1 and cross_up:
+                    ret = (entry - c_now) / entry if entry > 0 else 0.0
+                    cum_ret *= 1.0 + ret
+                    trades += 1
+                    if ret > 0:
+                        wins += 1
+                    buy_idx.append(idx)
+                    if direction == "both":
+                        pos = 1
+                        entry = c_now
+                    else:
+                        pos = 0
 
-            open_ret = ((float(c[-1]) - entry) / entry) if (holding and entry > 0) else 0.0
+            last_px = float(c[win_end - 1])
+            open_ret = 0.0
+            if pos == 1 and entry > 0:
+                open_ret = (last_px - entry) / entry
+            elif pos == -1 and entry > 0:
+                open_ret = (entry - last_px) / entry
             total_ret_pct = (cum_ret * (1.0 + open_ret) - 1.0) * 100.0
             win_rate = (wins / trades * 100.0) if trades > 0 else 0.0
 
@@ -395,9 +490,8 @@ class BestAutoMaPlugin(IndicatorPlugin):
             else:
                 score = win_rate * 0.5 + total_ret_pct * 0.5
 
-            if score > best_score:
-                best_score = score
-                best_result = {
+            evaluated.append(
+                {
                     "bestMa": p,
                     "winRate": round(win_rate, 2),
                     "wins": wins,
@@ -405,24 +499,67 @@ class BestAutoMaPlugin(IndicatorPlugin):
                     "trades": trades,
                     "totalReturnPct": round(total_ret_pct, 2),
                     "openReturnPct": round(open_ret * 100.0, 2),
-                    "holding": "long" if holding else "flat",
+                    "holding": "long" if pos == 1 else ("short" if pos == -1 else "flat"),
                     "testedCount": len(candidates),
+                    "score": score,
+                    "buyMarkers": buy_idx[-20:],
+                    "sellMarkers": sell_idx[-20:],
                 }
+            )
 
-        if best_result is None:
+        if not evaluated:
             return {
                 "bestMa": None,
                 "winRate": 0.0,
                 "totalReturnPct": 0.0,
                 "trades": 0,
                 "holding": "flat",
+                "isPlateau": False,
                 "series": [],
             }
 
-        best_series = sma(c, int(best_result["bestMa"]))
-        best_result["latestMaValue"] = None if np.isnan(best_series[-1]) else round(float(best_series[-1]), 4)
-        best_result["aboveBestMa"] = bool(
-            best_result["latestMaValue"] is not None and float(c[-1]) >= float(best_result["latestMaValue"])
+        best_single = max(evaluated, key=lambda x: float(x["score"]))
+        chosen = best_single
+        is_plateau = False
+        plateau_range: list[int] = []
+
+        if use_plateau:
+            best_ret = float(best_single["totalReturnPct"])
+            best_wr = float(best_single["winRate"])
+            ret_floor = best_ret * 0.8 if best_ret > 0 else best_ret * 1.2
+            wr_floor = best_wr - 5.0
+            qualifying = [
+                e
+                for e in evaluated
+                if int(e["trades"]) >= 10
+                and float(e["totalReturnPct"]) >= ret_floor
+                and float(e["winRate"]) >= wr_floor
+            ]
+            # Find longest consecutive run by candidate step
+            runs: list[list[dict[str, Any]]] = []
+            cur_run: list[dict[str, Any]] = []
+            for item in qualifying:
+                if not cur_run or item["bestMa"] - cur_run[-1]["bestMa"] == step:
+                    cur_run.append(item)
+                else:
+                    runs.append(cur_run)
+                    cur_run = [item]
+            if cur_run:
+                runs.append(cur_run)
+            valid_runs = [r for r in runs if len(r) >= 5]
+            if valid_runs:
+                longest = max(valid_runs, key=len)
+                chosen = longest[len(longest) // 2]
+                is_plateau = True
+                plateau_range = [int(longest[0]["bestMa"]), int(longest[-1]["bestMa"])]
+
+        result = {k: v for k, v in chosen.items() if k != "score"}
+        result["isPlateau"] = is_plateau
+        result["plateauRange"] = plateau_range
+        best_series = sma(c, int(result["bestMa"]))
+        result["latestMaValue"] = None if np.isnan(best_series[-1]) else round(float(best_series[-1]), 4)
+        result["aboveBestMa"] = bool(
+            result["latestMaValue"] is not None and float(c[-1]) >= float(result["latestMaValue"])
         )
-        best_result["series"] = to_nullable_list(best_series)
-        return best_result
+        result["series"] = to_nullable_list(best_series)
+        return result

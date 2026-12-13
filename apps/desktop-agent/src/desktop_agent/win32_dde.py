@@ -28,7 +28,10 @@ class Win32DDEClient:
     def __init__(self) -> None:
         if sys.platform != "win32":
             raise RuntimeError("Windows DDE is only supported on Windows.")
-        self.user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+        win_dll = getattr(ctypes, "WinDLL", None)
+        if win_dll is None:
+            raise RuntimeError("ctypes.WinDLL is unavailable on this platform.")
+        self.user32 = win_dll("user32", use_last_error=True)
         self._setup_signatures()
         self.id_inst = wintypes.DWORD(0)
         cb_factory = ctypes.WINFUNCTYPE

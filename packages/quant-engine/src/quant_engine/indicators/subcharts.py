@@ -345,12 +345,14 @@ class RsMacdPlugin(IndicatorPlugin):
 
     def compute(self, bars: list[dict[str, Any]], params: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = {**self.default_params(), **(params or {})}
-        _, _, _, c, _ = extract_ohlcv(bars, adj=bool(cfg["adj"]))
+        _, h, lo, c, _ = extract_ohlcv(bars, adj=bool(cfg["adj"]))
         n = len(c)
         if n == 0:
             return {"items": []}
 
-        dif_arr, macd_arr, _ = macd(c, int(cfg["fastLen"]), int(cfg["slowLen"]), int(cfg["macdLen"]))
+        # Spec-aligned weighted close (High + Low + 2*Close) / 4 for RS-MACD
+        weighted_c = (h + lo + 2.0 * c) / 4.0
+        dif_arr, macd_arr, _ = macd(weighted_c, int(cfg["fastLen"]), int(cfg["slowLen"]), int(cfg["macdLen"]))
         osc_arr = dif_arr - macd_arr
         rs_arr = wilder_rsi(c, int(cfg["rsiShortLen"]))
         rl_arr = wilder_rsi(c, int(cfg["rsiLongLen"]))

@@ -207,18 +207,43 @@ export function drawFlagshipOverlaysLayer(
     ctx.restore();
   }
 
-  // 3. WMA/EMA Resonance dots along bottom of main pane
+  // 3. Marker Lane Separation along bottom of main pane (zero overlap between Trend Blocks, WMA Reso, V44 ↑)
   const wmaR = indicators.wma_reso;
+  const laneTrendY = vp.mainPane.bottom - 14;
+  const laneWmaY = vp.mainPane.bottom - 8;
+  const laneV44Y = vp.mainPane.bottom - 2;
+
+  // Lane A: 7 Trend Blocks color ribbon
+  if (vis.doubleRiver && river?.trendBlocks) {
+    const blockColors: Record<number, string> = {
+      1: '#ef4444',
+      2: '#f97316',
+      3: '#facc15',
+      4: '#64748b',
+      5: '#38bdf8',
+      6: '#22d3ee',
+      7: '#10b981',
+    };
+    ctx.save();
+    for (let i = vp.startIndex; i < vp.endIndex; i++) {
+      const tb = river.trendBlocks[i];
+      if (!tb) continue;
+      ctx.fillStyle = blockColors[tb] || '#64748b';
+      ctx.fillRect(vp.indexToX(i) - vp.barWidth / 2, laneTrendY, Math.max(2, vp.barWidth), 3.5);
+    }
+    ctx.restore();
+  }
+
+  // Lane B: WMA/EMA Resonance dots
   if (vis.wmaReso && wmaR?.bullReso) {
     ctx.save();
-    const yDot = vp.mainPane.bottom - 5;
     for (let i = vp.startIndex; i < vp.endIndex; i++) {
       if (wmaR.bullReso[i]) {
         ctx.fillStyle = '#f43f5e';
-        ctx.fillRect(vp.indexToX(i) - 2, yDot - 2, 4, 4);
+        ctx.fillRect(vp.indexToX(i) - 2, laneWmaY, 4, 3.5);
       } else if (wmaR.bearReso?.[i]) {
         ctx.fillStyle = '#10b981';
-        ctx.fillRect(vp.indexToX(i) - 2, yDot - 2, 4, 4);
+        ctx.fillRect(vp.indexToX(i) - 2, laneWmaY, 4, 3.5);
       }
     }
     ctx.restore();
@@ -281,10 +306,21 @@ export function drawFlagshipOverlaysLayer(
     ctx.restore();
   }
 
-  // 8. V44 Best Auto MA (yellow dashed line)
+  // 8. V44 Best Auto MA (spec default: #fbbf24 solid lineWidth 2 + Lane C "↑" buy markers)
   const bma = indicators.best_auto_ma;
   if (vis.bestAutoMa && bma?.series) {
-    drawLineSeries(ctx, vp, bma.series, '#facc15', 1.8, [6, 4]);
+    drawLineSeries(ctx, vp, bma.series, '#fbbf24', 2);
+    if (Array.isArray(bma.buyMarkers) && bma.buyMarkers.length) {
+      ctx.save();
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 10px monospace';
+      for (const idx of bma.buyMarkers) {
+        if (idx >= vp.startIndex && idx < vp.endIndex) {
+          ctx.fillText('↑', vp.indexToX(idx) - 3, laneV44Y);
+        }
+      }
+      ctx.restore();
+    }
   }
 
   // 9. KDJ Swing High / Low non-overlapping labels

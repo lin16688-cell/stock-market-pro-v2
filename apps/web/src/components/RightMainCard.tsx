@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { getTwLimitState } from '@/shared/marketRules';
 import { RightCardMode, useDashboardStore } from '@/stores/dashboardStore';
+import { InstitutionalChartPanel } from './ChipsCharts';
+import { BacktestCalendarControl, ScreenerConditionsModal } from './ScreenerModals';
 
 const MODE_LABELS: Array<{ value: RightCardMode; label: string }> = [
   { value: 'xq_groups', label: 'XQ 報價組合' },
@@ -24,6 +26,8 @@ export function RightMainCard() {
   const {
     rightCardMode,
     setRightCardMode,
+    investReportExpanded,
+    setInvestReportExpanded,
     xqGroups,
     selectedXqGroupIdx,
     setSelectedXqGroupIdx,
@@ -41,6 +45,12 @@ export function RightMainCard() {
     investmentReport,
     backtestHistory,
     screenerLoading,
+    selectedScreenerConds,
+    screenerLogic,
+    excludeEtf,
+    setSelectedScreenerConds,
+    setScreenerLogic,
+    setExcludeEtf,
     selectSymbol,
     runScreener,
     loadInvestmentReport,
@@ -50,6 +60,7 @@ export function RightMainCard() {
   const [btDate, setBtDate] = useState('');
   const [sensitivity, setSensitivity] = useState<'strict' | 'normal' | 'loose'>('normal');
   const [screenerSubTab, setScreenerSubTab] = useState<'scan' | 'report' | 'history'>('scan');
+  const [condModalOpen, setCondModalOpen] = useState(false);
 
   const activeGroup = xqGroups[selectedXqGroupIdx];
   const displayRows =
@@ -59,18 +70,15 @@ export function RightMainCard() {
         ? activeGroup.symbols.map((s) => ({ symbol: s.symbol, name: s.name || s.symbol, market: 'tse' }))
         : DEFAULT_SHOWCASE;
 
-  // Institutional 20-day totals
-  const instSum = chips.slice(-20).reduce(
-    (acc, c) => ({
-      foreign: acc.foreign + c.foreignNet,
-      trust: acc.trust + c.trustNet,
-      dealer: acc.dealer + c.dealerNet,
-    }),
-    { foreign: 0, trust: 0, dealer: 0 },
-  );
+  const testedDates = backtestHistory.map((r: any) => String(r.backtestDate || '')).filter(Boolean);
+  const btSummary = screenerResult?.backtestSummary;
 
   return (
-    <div className="bg-terminal-panel border border-terminal-border rounded-lg flex flex-col min-h-[290px] max-h-[380px] overflow-hidden">
+    <div
+      className={`bg-terminal-panel border border-terminal-border rounded-lg flex flex-col overflow-hidden ${
+        investReportExpanded ? 'flex-1 min-h-[540px]' : 'min-h-[290px] max-h-[395px]'
+      }`}
+    >
       {/* Header Toolbar */}
       <div className="px-2.5 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-1.5 text-xs">
         <div className="flex items-center gap-1.5">
@@ -100,6 +108,7 @@ export function RightMainCard() {
             onClick={() => {
               setRightCardMode('screener');
               setScreenerSubTab('scan');
+              setInvestReportExpanded(false);
               void runScreener('all', sensitivity, btDate || null);
             }}
             className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[11px] text-amber-300 hover:bg-amber-500/25"
@@ -111,7 +120,6 @@ export function RightMainCard() {
 
       {/* Mode Body */}
       <div className="flex-1 overflow-y-auto px-2 py-1.5">
-        {/* 1. XQ Groups Selector */}
         {rightCardMode === 'xq_groups' && xqGroups.length > 0 && (
           <div className="mb-1.5">
             <select
@@ -128,56 +136,9 @@ export function RightMainCard() {
           </div>
         )}
 
-        {/* 2. Institutional Mode */}
         {rightCardMode === 'inst' ? (
-          <div className="text-xs font-mono space-y-2">
-            <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
-              <div className="bg-terminal-bg rounded p-1 border border-terminal-border">
-                <div className="text-terminal-muted">20日外資</div>
-                <div className={instSum.foreign >= 0 ? 'text-terminal-up font-bold' : 'text-terminal-down font-bold'}>
-                  {Math.round(instSum.foreign).toLocaleString()}
-                </div>
-              </div>
-              <div className="bg-terminal-bg rounded p-1 border border-terminal-border">
-                <div className="text-terminal-muted">20日投信</div>
-                <div className={instSum.trust >= 0 ? 'text-terminal-up font-bold' : 'text-terminal-down font-bold'}>
-                  {Math.round(instSum.trust).toLocaleString()}
-                </div>
-              </div>
-              <div className="bg-terminal-bg rounded p-1 border border-terminal-border">
-                <div className="text-terminal-muted">20日自營</div>
-                <div className={instSum.dealer >= 0 ? 'text-terminal-up font-bold' : 'text-terminal-down font-bold'}>
-                  {Math.round(instSum.dealer).toLocaleString()}
-                </div>
-              </div>
-            </div>
-            {chips.length === 0 ? (
-              <div className="text-terminal-muted py-6 text-center">尚無該標的三大法人紀錄</div>
-            ) : (
-              <table className="w-full text-right tabular-nums text-[11px]">
-                <thead>
-                  <tr className="text-[10px] text-terminal-muted border-b border-terminal-border">
-                    <th className="text-left py-1">日期</th>
-                    <th>外資</th>
-                    <th>投信</th>
-                    <th>自營</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {chips.slice(-12).reverse().map((c) => (
-                    <tr key={c.tradeDate} className="border-b border-terminal-border/30">
-                      <td className="text-left py-1 text-terminal-muted">{c.tradeDate.slice(5)}</td>
-                      <td className={c.foreignNet >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{c.foreignNet}</td>
-                      <td className={c.trustNet >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{c.trustNet}</td>
-                      <td className={c.dealerNet >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{c.dealerNet}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <InstitutionalChartPanel chips={chips} />
         ) : rightCardMode === 'special' ? (
-          /* 3. Special 14 Rankings */
           <div className="flex flex-col gap-1.5 text-xs">
             <select
               value={specialTab}
@@ -220,7 +181,6 @@ export function RightMainCard() {
             </table>
           </div>
         ) : rightCardMode === 'global' ? (
-          /* 4. Global 7 Categories / 37 Symbols */
           <div className="flex flex-col gap-1.5 text-xs">
             <select
               value={globalCategory}
@@ -263,11 +223,13 @@ export function RightMainCard() {
             </table>
           </div>
         ) : rightCardMode === 'screener' ? (
-          /* 5. Smart Screener + Investment Report + Backtest History */
           <div className="flex flex-col gap-2 text-xs">
-            <div className="flex items-center gap-1 border-b border-terminal-border pb-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1 border-b border-terminal-border pb-1.5 text-[11px]">
               <button
-                onClick={() => setScreenerSubTab('scan')}
+                onClick={() => {
+                  setScreenerSubTab('scan');
+                  setInvestReportExpanded(false);
+                }}
                 className={`px-2 py-0.5 rounded ${screenerSubTab === 'scan' ? 'bg-blue-600 text-white' : 'bg-terminal-bg text-terminal-muted'}`}
               >
                 AI 選股 / 回測
@@ -282,7 +244,10 @@ export function RightMainCard() {
                 📊 投資報告
               </button>
               <button
-                onClick={() => setScreenerSubTab('history')}
+                onClick={() => {
+                  setScreenerSubTab('history');
+                  setInvestReportExpanded(false);
+                }}
                 className={`px-2 py-0.5 rounded ${screenerSubTab === 'history' ? 'bg-emerald-600 text-white' : 'bg-terminal-bg text-terminal-muted'}`}
               >
                 回測紀錄({backtestHistory.length})
@@ -301,20 +266,38 @@ export function RightMainCard() {
                     <option value="normal">標準</option>
                     <option value="loose">寬鬆</option>
                   </select>
-                  <input
-                    type="date"
-                    value={btDate}
-                    onChange={(e) => setBtDate(e.target.value)}
-                    className="bg-terminal-bg border border-terminal-border rounded px-1.5 py-0.5 text-[11px] font-mono"
-                    title="留空為最新盤面，填寫日期啟動無前視歷史回測並寫入 SQLite"
-                  />
+                  <BacktestCalendarControl value={btDate} testedDates={testedDates} onChange={setBtDate} />
                   <button
-                    onClick={() => void runScreener('all', sensitivity, btDate || null)}
-                    className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] hover:bg-blue-500"
+                    onClick={() => setCondModalOpen(true)}
+                    className="px-2 py-0.5 rounded bg-purple-600/20 border border-purple-500/40 text-purple-200 text-[11px] hover:bg-purple-600/30"
+                  >
+                    ⚙ 60條件({selectedScreenerConds.length})
+                  </button>
+                  <button
+                    onClick={() =>
+                      void runScreener(
+                        selectedScreenerConds.length ? 'custom' : 'all',
+                        sensitivity,
+                        btDate || null,
+                      )
+                    }
+                    className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] hover:bg-blue-500 ml-auto"
                   >
                     {screenerLoading ? '掃描中...' : '全倉掃描'}
                   </button>
                 </div>
+
+                {btSummary && (
+                  <div className="bg-terminal-bg border border-amber-500/30 rounded px-2 py-1 text-[10px] font-mono flex flex-wrap justify-between gap-1">
+                    <span className="text-amber-300">
+                      5日勝率 {btSummary.winRate5Pct ?? '--'}% · 均報 {btSummary.avgRet5Pct ?? '--'}%
+                    </span>
+                    <span className="text-sky-300">
+                      大盤 Alpha: {btSummary.alpha5Pct != null ? `${btSummary.alpha5Pct >= 0 ? '+' : ''}${btSummary.alpha5Pct}%` : '--'}
+                    </span>
+                  </div>
+                )}
+
                 {screenerResult?.items?.length ? (
                   <table className="w-full text-right text-[11px] font-mono tabular-nums">
                     <thead>
@@ -322,7 +305,7 @@ export function RightMainCard() {
                         <th className="text-left py-1">代碼</th>
                         <th>收盤</th>
                         <th>AI評分</th>
-                        <th>訊號</th>
+                        <th>{btDate ? '5日/最新' : '訊號'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -335,13 +318,17 @@ export function RightMainCard() {
                           <td className="text-left py-1 text-white font-semibold">{it.symbol}</td>
                           <td>{it.close}</td>
                           <td className={it.aiScore >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{it.aiScore}</td>
-                          <td className="uppercase">{it.signal}</td>
+                          <td className="uppercase">
+                            {btDate && it.forward
+                              ? `${it.forward.dirRet5 ?? '-'}% / ${it.forward.dirRetLatest ?? '-'}%`
+                              : it.signal}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 ) : (
-                  <div className="text-terminal-muted text-center py-4">點擊「全倉掃描」執行全市場向量化量化評分</div>
+                  <div className="text-terminal-muted text-center py-4">點擊「全倉掃描」或「60條件」執行全市場量化篩選</div>
                 )}
               </>
             )}
@@ -354,8 +341,12 @@ export function RightMainCard() {
                   <>
                     <div className="bg-terminal-bg rounded p-2 border border-terminal-border">
                       <div className="flex justify-between mb-1">
-                        <span className="text-terminal-up">多方 {investmentReport.breadth.bullPct}% ({investmentReport.breadth.bullCount})</span>
-                        <span className="text-terminal-down">空方 {investmentReport.breadth.bearPct}% ({investmentReport.breadth.bearCount})</span>
+                        <span className="text-terminal-up">
+                          多方 {investmentReport.breadth.bullPct}% ({investmentReport.breadth.bullCount})
+                        </span>
+                        <span className="text-terminal-down">
+                          空方 {investmentReport.breadth.bearPct}% ({investmentReport.breadth.bearCount})
+                        </span>
                       </div>
                       <div className="h-2 rounded-full overflow-hidden bg-slate-800 flex">
                         <div className="bg-red-500" style={{ width: `${investmentReport.breadth.bullPct}%` }} />
@@ -377,19 +368,38 @@ export function RightMainCard() {
                         </div>
                       ))}
                     </div>
-                    <div className="text-amber-300 font-semibold">空方精選 ({investmentReport.bearTop30?.length || 0}) / 多方精選 ({investmentReport.bullTop30?.length || 0})</div>
-                    {[...(investmentReport.bullTop30 || []).slice(0, 5), ...(investmentReport.bearTop30 || []).slice(0, 5)].map((r: any) => (
-                      <div
-                        key={r.symbol}
-                        onClick={() => void selectSymbol(r.symbol)}
-                        className="cursor-pointer flex justify-between px-1.5 py-0.5 rounded hover:bg-terminal-panel-hover"
-                      >
-                        <span className="text-white">{r.symbol} {r.name}</span>
-                        <span className={r.aiScore >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>
-                          {r.aiScore} ({r.signal.toUpperCase()})
-                        </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="text-terminal-up font-semibold mb-1">
+                          多方精選 ({investmentReport.bullTop30?.length || 0})
+                        </div>
+                        {(investmentReport.bullTop30 || []).slice(0, 15).map((r: any) => (
+                          <div
+                            key={r.symbol}
+                            onClick={() => void selectSymbol(r.symbol)}
+                            className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover"
+                          >
+                            <span className="text-white truncate">{r.symbol} {r.name}</span>
+                            <span className="text-terminal-up">{r.aiScore}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                      <div>
+                        <div className="text-terminal-down font-semibold mb-1">
+                          空方精選 ({investmentReport.bearTop30?.length || 0})
+                        </div>
+                        {(investmentReport.bearTop30 || []).slice(0, 15).map((r: any) => (
+                          <div
+                            key={r.symbol}
+                            onClick={() => void selectSymbol(r.symbol)}
+                            className="cursor-pointer flex justify-between px-1 py-0.5 rounded hover:bg-terminal-panel-hover"
+                          >
+                            <span className="text-white truncate">{r.symbol} {r.name}</span>
+                            <span className="text-terminal-down">{r.aiScore}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
@@ -406,6 +416,7 @@ export function RightMainCard() {
                         <div className="text-white font-semibold">{rec.backtestDate} · {rec.mode}</div>
                         <div className="text-terminal-muted text-[10px]">
                           掃描 {rec.summary?.scannedCount} / 命中 {rec.summary?.matchedCount}
+                          {rec.summary?.alpha5Pct != null ? ` · Alpha ${rec.summary.alpha5Pct}%` : ''}
                         </div>
                       </div>
                       <button
@@ -421,7 +432,6 @@ export function RightMainCard() {
             )}
           </div>
         ) : (
-          /* 6. XQ Groups / Watchlist Table (non-clipping tabular layout with live Gate 1/2 quotes & limit lamps) */
           <table className="w-full table-fixed text-xs font-mono tabular-nums">
             <thead>
               <tr className="text-[10px] text-terminal-muted border-b border-terminal-border">
@@ -462,9 +472,9 @@ export function RightMainCard() {
                       <span
                         className={`px-1 rounded ${
                           lim === 'up'
-                            ? 'bg-red-500 text-white'
+                            ? 'limit-up-pill'
                             : lim === 'down'
-                              ? 'bg-emerald-500 text-white'
+                              ? 'limit-down-pill'
                               : pct != null && pct < 0
                                 ? 'text-terminal-down'
                                 : 'text-terminal-up'
@@ -486,6 +496,18 @@ export function RightMainCard() {
           </table>
         )}
       </div>
+
+      <ScreenerConditionsModal
+        open={condModalOpen}
+        selected={selectedScreenerConds}
+        logic={screenerLogic}
+        excludeEtf={excludeEtf}
+        onChangeSelected={setSelectedScreenerConds}
+        onChangeLogic={setScreenerLogic}
+        onChangeExcludeEtf={setExcludeEtf}
+        onRunCustom={() => void runScreener('custom', sensitivity, btDate || null)}
+        onClose={() => setCondModalOpen(false)}
+      />
     </div>
   );
 }

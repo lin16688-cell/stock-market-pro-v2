@@ -2,7 +2,7 @@ name: Deploy v2 Dashboard to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, pages-data]
   workflow_dispatch:
 
 permissions:
@@ -19,16 +19,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install Python workspace for static snapshot generation
-        run: python -m pip install -e .
-      - name: Generate real-data Pages snapshot
-        run: python infra/scripts/build_pages_snapshot.py
+      - name: Pull XQ-published static snapshot from pages-data branch (or fallback to real fixture)
+        run: |
+          if git ls-remote --exit-code --heads origin pages-data >/dev/null 2>&1; then
+            echo "Found XQ pages-data branch -> pulling latest Taiwan-host snapshot"
+            git fetch origin pages-data --depth=1
+            mkdir -p apps/web/public/snapshot
+            git archive FETCH_HEAD snapshot | tar -x -C apps/web/public/
+          else
+            echo "No pages-data branch yet -> generating split static snapshot from real fixture"
+            python -m pip install -e .
+            python infra/scripts/publish_static_snapshot.py
+          fi
       - name: Build frontend with GitHub Pages base path
         working-directory: apps/web
         env:

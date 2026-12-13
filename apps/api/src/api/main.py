@@ -25,7 +25,7 @@ from data_pipeline import (
     YahooProvider,
 )
 from desktop_agent import load_sanitized_xq_groups
-from quant_engine import QuantEngine, scan_universe
+from quant_engine import SCREENER_CONDITIONS, QuantEngine, scan_universe
 from shared_contracts import DataSource, resolve_symbol_market
 from shared_contracts.market_rules import TW_TZ
 from storage import AppStateStore, MarketWarehouse
@@ -72,11 +72,19 @@ class IndicatorComputeRequest(BaseModel):
 
 
 class ScreenerRequest(BaseModel):
-    mode: Literal["ai_buy", "ai_sell", "all"] = "ai_buy"
+    mode: Literal["ai_buy", "ai_sell", "all", "custom"] = "ai_buy"
     sensitivity: Literal["strict", "normal", "loose"] = "normal"
     backtest_date: str | None = Field(default=None, alias="backtestDate")
     adj: bool = True
     symbols: list[str] | None = None
+    conditions: list[str] | None = None
+    logic: Literal["AND", "OR"] = "AND"
+    exclude_etf: bool = Field(default=False, alias="excludeEtf")
+
+
+class SnapshotPublishRequest(BaseModel):
+    push_pages_data: bool = Field(default=False, alias="pushPagesData")
+    max_symbols: int = Field(default=80, ge=5, le=500, alias="maxSymbols")
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -362,6 +370,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return build_investment_report(warehouse, quant, adj=adj)
 
+    @api_app.get("/api/v2/screener/conditions", tags=["quant"])
+    async def list_screener_conditions(
+        _auth: dict[str, object] = Depends(require_auth),
+    ) -> dict[str, Any]:
+        return {"count": len(SCREENER_CONDITIONS), "items": SCREENER_CONDITIONS}
+
     @api_app.post("/api/v2/screener/run", tags=["quant"])
     async def run_screener(
         body: ScreenerRequest,
@@ -377,6 +391,9 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             sensitivity=body.sensitivity,
             backtest_date=body.backtest_date,
             adj=body.adj,
+            selected_conditions=body.conditions,
+            logic=body.logic,
+            exclude_etf=body.exclude_etf,
             engine=quant,
         )
         if body.backtest_date:
@@ -386,11 +403,47 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
                 backtest_date=body.backtest_date,
                 mode=body.mode,
                 params=body.model_dump(by_alias=True),
-                summary={"scannedCount": result["scannedCount"], "matchedCount": result["matchedCount"]},
+                summary={
+                    "scannedCount": result["scannedCount"],
+                    "matchedCount": result["matchedCount"],
+                    **(result.get("backtestSummary") or {}),
+                },
                 items=result["items"][:50],
             )
             result["savedRecordId"] = rec_id
         return result
+
+    @api_app.post("/api/v2/snapshot/publish", tags=["system"])
+    async def publish_static_snapshot_endpoint(
+        body: SnapshotPublishRequest,
+        _auth: dict[str, object] = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Export XQ/warehouse real data to split static JSON snapshot (optional pages-data push)."""
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[4]
+        script = repo_root / "infra" / "scripts" / "publish_static_snapshot.py"
+        if not script.exists():
+            raise HTTPException(status_code=404, detail="Snapshot publisher script not found")
+
+        cmd = [
+            sys.executable,
+            str(script),
+            "--data-dir",
+            str(cfg.data_dir),
+            "--max-symbols",
+            str(body.max_symbols),
+        ]
+        if body.push_pages_data:
+            cmd.append("--push-pages-data")
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, text=True, check=False, timeout=180
+        )
+        if proc.returncode != 0:
+            raise HTTPException(status_code=500, detail=proc.stderr.strip() or proc.stdout.strip())
+        return {"ok": True, "output": proc.stdout.strip()}
 
     @api_app.get("/api/v2/screener/backtests", tags=["quant"])
     async def list_backtests(

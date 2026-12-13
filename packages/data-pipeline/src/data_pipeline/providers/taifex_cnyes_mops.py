@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
+import zipfile
+from datetime import datetime, timedelta
 from typing import Any
 
 from shared_contracts import DataSource
+from shared_contracts.market_rules import TW_TZ
 
 from ..http_client import ThrottledHttpClient
 from .base import MarketProvider
@@ -53,6 +58,95 @@ class TaifexProvider(MarketProvider):
             )
             break
         return out
+
+    @staticmethod
+    def parse_daily_zip_to_1m_bars(zip_bytes: bytes, *, contract: str = "TX") -> list[dict[str, Any]]:
+        """
+        Parse official TAIFEX Daily_YYYY_MM_DD.zip (CP950 CSV) into 1-minute canonical OHLCV bars.
+        Auto-selects the highest-volume front-month contract and divides double-counted tick qty by 2.
+        """
+        buckets: dict[tuple[str, str], dict[str, Any]] = {}
+        vol_by_month: dict[str, int] = {}
+        raw_rows: list[tuple[str, str, str, float, int]] = []
+
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv") or n.lower().endswith(".rpt")]
+            if not csv_names:
+                return []
+            text = zf.read(csv_names[0]).decode("cp950", errors="replace")
+
+        reader = csv.reader(io.StringIO(text))
+        for row in reader:
+            if len(row) < 6:
+                continue
+            prod = row[1].strip().upper()
+            if prod != contract.upper():
+                continue
+            month = row[2].strip()
+            if "/" in month:
+                continue  # skip spread contracts
+            tdate = row[0].strip()
+            ttime = row[3].strip().zfill(6)
+            price = parse_number(row[4])
+            qty = parse_number(row[5])
+            if price is None or price <= 0 or qty is None or qty <= 0:
+                continue
+            single_qty = max(1, int(round(qty / 2.0)))
+            vol_by_month[month] = vol_by_month.get(month, 0) + single_qty
+            raw_rows.append((tdate, month, ttime, price, single_qty))
+
+        if not vol_by_month:
+            return []
+        front_month = max(vol_by_month, key=lambda m: vol_by_month[m])
+
+        for tdate, month, ttime, price, qty in raw_rows:
+            if month != front_month or len(tdate) != 8:
+                continue
+            iso_date = f"{tdate[:4]}-{tdate[4:6]}-{tdate[6:8]}"
+            hhmm = f"{ttime[:2]}:{ttime[2:4]}"
+            key = (iso_date, hhmm)
+            b = buckets.get(key)
+            if b is None:
+                dt = datetime.strptime(f"{iso_date} {hhmm}", "%Y-%m-%d %H:%M").replace(tzinfo=TW_TZ)
+                hh_int = int(ttime[:2])
+                session = "night" if (hh_int >= 15 or hh_int < 6) else "day"
+                buckets[key] = {
+                    "symbol": "FITXN*1",
+                    "market": "fut",
+                    "timeframe": "1m",
+                    "tradeDate": iso_date,
+                    "ts": int(dt.timestamp() * 1000),
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": float(qty),
+                    "session": session,
+                }
+            else:
+                b["high"] = max(float(b["high"]), price)
+                b["low"] = min(float(b["low"]), price)
+                b["close"] = price
+                b["volume"] = float(b["volume"]) + qty
+
+        return sorted(buckets.values(), key=lambda x: int(x["ts"]))
+
+    async def fetch_45d_1m_bars(self, days: int = 45) -> list[dict[str, Any]]:
+        """Download recent TAIFEX Daily ZIP files (skipping weekends/missing days)."""
+        today = datetime.now(TW_TZ).date()
+        all_bars: list[dict[str, Any]] = []
+        for offset in range(days, 0, -1):
+            d = today - timedelta(days=offset)
+            if d.weekday() >= 5:
+                continue
+            url = f"https://www.taifex.com.tw/file/taifex/Dailydownload/Dailydownload/Daily_{d.strftime('%Y_%m_%d')}.zip"
+            try:
+                raw = await self._http.get_bytes(url, retries=1)
+                if raw and raw[:2] == b"PK":
+                    all_bars.extend(self.parse_daily_zip_to_1m_bars(raw))
+            except Exception:
+                continue
+        return all_bars
 
 
 class CnyesProvider(MarketProvider):

@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { CSSProperties, useEffect } from 'react';
 import { FinancialChart } from './chart/FinancialChart';
 import { DataAuditDrawer } from './components/DataAuditDrawer';
+import { PanelErrorBoundary } from './components/PanelErrorBoundary';
 import { RightLowerCards } from './components/RightLowerCards';
 import { RightMainCard } from './components/RightMainCard';
 import { TopHeader } from './components/TopHeader';
@@ -13,6 +14,7 @@ export function App() {
     layoutPreset,
     leftWidthPct,
     fontScalePct,
+    investReportExpanded,
     setLayoutPreset,
     setLeftWidthPct,
     setFontScalePct,
@@ -24,22 +26,26 @@ export function App() {
   }, [bootstrap]);
 
   const isSwapped = layoutPreset === 'swapped';
+  const isGrid2x2 = layoutPreset === 'grid2x2';
 
   return (
     <div
       className="min-h-screen bg-terminal-bg text-terminal-text flex flex-col"
-      style={{ fontSize: `${fontScalePct}%` }}
+      style={{ fontSize: `${fontScalePct}%`, '--desktop-left-width': `${leftWidthPct}%` } as CSSProperties}
     >
-      <TopHeader />
+      <PanelErrorBoundary panelName="頂部行情列">
+        <TopHeader />
+      </PanelErrorBoundary>
 
-      {/* Unlockable Free-Layout & Font Scale Control Bar (persisted per desktop/mobile scope in SQLite) */}
+      {/* Unlockable Free-Layout & Font Scale Control Bar (persisted per desktop/mobile scope) */}
       {!layoutLocked && (
         <div className="bg-amber-500/10 border-b border-amber-500/30 px-3 py-1.5 text-xs flex flex-wrap items-center gap-3">
           <span className="font-semibold text-amber-300">🔓 版面與字體編輯模式（自動分裝置存檔）</span>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {([
               ['classic', '經典雙欄'],
               ['wide_chart', '寬圖模式'],
+              ['grid2x2', '田字 2×2'],
               ['swapped', '左右對調'],
             ] as const).map(([preset, label]) => (
               <button
@@ -59,8 +65,9 @@ export function App() {
             <span className="text-terminal-muted">主圖寬度 {leftWidthPct}%</span>
             <input
               type="range"
-              min={50}
+              min={48}
               max={78}
+              step={0.5}
               value={leftWidthPct}
               onChange={(e) => setLeftWidthPct(Number(e.target.value))}
               className="w-24 accent-amber-400"
@@ -86,21 +93,38 @@ export function App() {
         </div>
       )}
 
-      <main className="flex-1 max-w-[1920px] w-full mx-auto p-2.5 flex flex-col lg:flex-row gap-2.5">
+      <main
+        className={`flex-1 max-w-[1920px] w-full mx-auto p-2.5 gap-2.5 ${
+          isGrid2x2 ? 'grid grid-cols-1 lg:grid-cols-2' : 'flex flex-col lg:flex-row'
+        }`}
+      >
         <div
-          className={`flex flex-col min-w-0 ${isSwapped ? 'lg:order-2' : 'lg:order-1'}`}
-          style={{ flex: `0 0 ${leftWidthPct}%` }}
+          className={`flex flex-col min-w-0 ${
+            isGrid2x2 ? '' : `desktop-split-left ${isSwapped ? 'lg:order-2' : 'lg:order-1'}`
+          }`}
         >
-          <FinancialChart />
+          <PanelErrorBoundary panelName="主圖與技術指標引擎">
+            <FinancialChart />
+          </PanelErrorBoundary>
         </div>
         <aside
-          className={`flex flex-col gap-2.5 min-w-0 flex-1 ${isSwapped ? 'lg:order-1' : 'lg:order-2'}`}
+          className={`flex flex-col gap-2.5 min-w-0 flex-1 ${
+            isGrid2x2 ? '' : isSwapped ? 'lg:order-1' : 'lg:order-2'
+          }`}
         >
-          <RightMainCard />
-          <RightLowerCards />
+          <PanelErrorBoundary panelName="右側主卡片">
+            <RightMainCard />
+          </PanelErrorBoundary>
+          {!investReportExpanded && (
+            <PanelErrorBoundary panelName="右側即時與籌碼卡片">
+              <RightLowerCards />
+            </PanelErrorBoundary>
+          )}
         </aside>
       </main>
-      <DataAuditDrawer />
+      <PanelErrorBoundary panelName="資料審核抽屜">
+        <DataAuditDrawer />
+      </PanelErrorBoundary>
     </div>
   );
 }

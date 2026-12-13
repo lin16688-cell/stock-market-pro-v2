@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
+import { mainChannelClient } from '@/data-hub/client';
 import { getTwLimitState } from '@/shared/marketRules';
 import { useDashboardStore } from '@/stores/dashboardStore';
 
-const QUICK_SYMBOLS = [
-  { symbol: '2330', name: '台積電', market: 'tse' },
-  { symbol: '2317', name: '鴻海', market: 'tse' },
-  { symbol: '2454', name: '聯發科', market: 'tse' },
-  { symbol: 'TAIEX', name: '加權指數', market: 'idx' },
-  { symbol: 'TPEX', name: '櫃買指數', market: 'idx' },
-  { symbol: 'FITXN*1', name: '台指期近全', market: 'fut' },
-];
+const ORIGIN_LABELS: Record<string, string> = {
+  xq_api: '本機 XQ/倉儲',
+  static_snapshot: 'XQ 靜態快照',
+  finmind_direct: 'FinMind 直連',
+  worker_yahoo: 'CF Worker',
+  indexeddb_cache: '本機快取',
+};
 
 export function TopHeader() {
   const {
@@ -17,27 +17,38 @@ export function TopHeader() {
     currentName,
     currentMarket,
     bars,
+    fundamentals,
     liveQuotes,
     connectionState,
+    dataOrigin,
     quarantine,
     health,
     symbolDirectory,
+    queryHistory,
     watchlist,
     chartViewMode,
     layoutLocked,
+    bridgeBarOpen,
+    snapshotStatus,
     selectSymbol,
     toggleWatchlist,
     setChartViewMode,
     toggleLayoutLock,
     toggleAuditDrawer,
+    toggleBridgeBar,
+    applyCustomEndpoints,
+    triggerSnapshotPublish,
   } = useDashboardStore();
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [apiInput, setApiInput] = useState(() => mainChannelClient.getResolvedBaseUrl());
+  const [workerInput, setWorkerInput] = useState(() => mainChannelClient.getWorkerUrl());
 
   const live = liveQuotes[currentSymbol];
   const lastBar = bars[bars.length - 1];
   const prevBar = bars[bars.length - 2];
+  const latestFund = fundamentals[fundamentals.length - 1];
 
   const price = live?.price ?? lastBar?.close ?? 0;
   const open = live?.open ?? lastBar?.open ?? 0;
@@ -61,6 +72,22 @@ export function TopHeader() {
   const gate1Rejects = health?.gateway?.rejectionCount ?? 0;
   const totalRejects = gate1Rejects + quarantine.length;
 
+  const connLabel =
+    connectionState === 'ws_live'
+      ? '單一主通道即時'
+      : connectionState === 'browser_direct'
+        ? '免主機台灣直連 (快照+FinMind+鉅亨)'
+        : connectionState === 'connecting'
+          ? '連線中...'
+          : '本機倉儲模式';
+
+  const connColor =
+    connectionState === 'ws_live'
+      ? 'text-emerald-400'
+      : connectionState === 'browser_direct'
+        ? 'text-cyan-300'
+        : 'text-amber-400';
+
   return (
     <header className="bg-terminal-panel border-b border-terminal-border px-3 py-1.5 shadow-lg shrink-0 z-30">
       <div className="max-w-[1920px] mx-auto flex flex-col gap-1.5">
@@ -77,14 +104,14 @@ export function TopHeader() {
                   aria-label="選擇個股"
                   value={currentSymbol}
                   onChange={(e) => void selectSymbol(e.target.value)}
-                  className="bg-terminal-bg border border-terminal-border rounded px-2 py-0.5 text-sm font-bold text-white focus:outline-none focus:border-blue-500"
+                  className="zfold-cover-selector bg-terminal-bg border border-terminal-border rounded px-2 py-0.5 text-sm font-bold text-white focus:outline-none focus:border-blue-500"
                 >
-                  {QUICK_SYMBOLS.map((s) => (
+                  {queryHistory.map((s) => (
                     <option key={s.symbol} value={s.symbol}>
                       {s.symbol} {s.name}
                     </option>
                   ))}
-                  {!QUICK_SYMBOLS.some((s) => s.symbol === currentSymbol) && (
+                  {!queryHistory.some((s) => s.symbol === currentSymbol) && (
                     <option value={currentSymbol}>
                       {currentSymbol} {currentName}
                     </option>
@@ -93,12 +120,21 @@ export function TopHeader() {
                 <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-terminal-border text-[10px] font-mono text-sky-300 uppercase">
                   {currentMarket}
                 </span>
+                {dataOrigin && (
+                  <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-800/80 border border-terminal-border text-[10px] font-mono text-slate-300">
+                    {ORIGIN_LABELS[dataOrigin] || dataOrigin}
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 mt-0.5 text-[11px] font-mono">
-                <span className={connectionState === 'ws_live' ? 'text-emerald-400' : 'text-amber-400'}>
-                  ● {connectionState === 'ws_live' ? '單一主通道即時' : '本機倉儲模式'}
-                </span>
+              <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] font-mono">
+                <button
+                  onClick={toggleBridgeBar}
+                  className={`${connColor} hover:underline text-left`}
+                  title="點擊展開主機 / Cloudflare Worker 設定與 XQ 靜態快照發布工具"
+                >
+                  ● {connLabel} ▾
+                </button>
                 <button
                   onClick={toggleAuditDrawer}
                   className="px-1.5 py-0 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25"
@@ -109,14 +145,14 @@ export function TopHeader() {
               </div>
             </div>
 
-            {/* Big Price + Limit Lamp */}
+            {/* Big Price + Spec Glow Limit Lamp */}
             <div className="flex items-center gap-2 pl-1">
               <span
-                className={`text-2xl font-mono font-bold tabular-nums px-2 py-0.5 rounded ${
+                className={`zfold-cover-price text-2xl font-mono font-bold tabular-nums px-2 py-0.5 rounded ${
                   limitState === 'up'
-                    ? 'bg-red-500 text-white'
+                    ? 'limit-up-pill'
                     : limitState === 'down'
-                      ? 'bg-emerald-500 text-white'
+                      ? 'limit-down-pill'
                       : diff >= 0
                         ? 'text-terminal-up'
                         : 'text-terminal-down'
@@ -127,7 +163,7 @@ export function TopHeader() {
               {limitState !== 'none' && (
                 <span
                   className={`px-1.5 py-0.5 rounded text-xs font-bold ${
-                    limitState === 'up' ? 'bg-red-500 text-white' : 'bg-emerald-500 text-white'
+                    limitState === 'up' ? 'limit-up-pill' : 'limit-down-pill'
                   }`}
                 >
                   ● {limitState === 'up' ? '漲停' : '跌停'}
@@ -170,8 +206,8 @@ export function TopHeader() {
                     setSearchOpen(false);
                   }
                 }}
-                placeholder={`搜尋全市場 (${health?.warehouse?.directorySymbols || symbolDirectory.length} 檔上市櫃/指數/期貨)`}
-                className="w-64 bg-terminal-bg border border-terminal-border rounded px-2.5 py-1 text-xs text-white placeholder:text-terminal-muted focus:outline-none focus:border-blue-500"
+                placeholder={`搜尋全市場 (${symbolDirectory.length || health?.warehouse?.directorySymbols || 0} 檔)`}
+                className="w-56 sm:w-64 bg-terminal-bg border border-terminal-border rounded px-2.5 py-1 text-xs text-white placeholder:text-terminal-muted focus:outline-none focus:border-blue-500"
               />
               {searchOpen && searchHits.length > 0 && (
                 <div className="absolute right-0 mt-1 w-72 max-h-64 overflow-y-auto bg-terminal-panel border border-terminal-border rounded-lg shadow-2xl z-50">
@@ -223,8 +259,57 @@ export function TopHeader() {
           </div>
         </div>
 
-        {/* Row 2: 10-Metric Market Strip (matches v1 header metrics bar) */}
-        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5 bg-terminal-bg/60 border border-terminal-border/80 rounded px-2.5 py-1 text-[11px] font-mono tabular-nums">
+        {/* Expandable Bridge / Worker URL + One-Click XQ Static Snapshot Publisher Bar */}
+        {bridgeBarOpen && (
+          <div className="bg-terminal-bg border border-terminal-border rounded p-2 text-[11px] font-mono flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1">
+              <span className="text-terminal-muted">主機/Tunnel:</span>
+              <input
+                type="text"
+                value={apiInput}
+                onChange={(e) => setApiInput(e.target.value)}
+                placeholder="http://127.0.0.1:8765 或固定網域"
+                className="w-52 bg-terminal-panel border border-terminal-border rounded px-2 py-0.5 text-white"
+              />
+            </label>
+            <label className="flex items-center gap-1">
+              <span className="text-terminal-muted">CF Worker (選配):</span>
+              <input
+                type="text"
+                value={workerInput}
+                onChange={(e) => setWorkerInput(e.target.value)}
+                placeholder="https://xxx.workers.dev"
+                className="w-48 bg-terminal-panel border border-terminal-border rounded px-2 py-0.5 text-white"
+              />
+            </label>
+            <button
+              onClick={() => void applyCustomEndpoints(apiInput, workerInput)}
+              className="px-2 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-500"
+            >
+              套用重連
+            </button>
+            {connectionState === 'ws_live' && (
+              <div className="flex items-center gap-1.5 ml-auto">
+                <button
+                  onClick={() => void triggerSnapshotPublish(false)}
+                  className="px-2 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30"
+                >
+                  💾 擷取 XQ 存靜態
+                </button>
+                <button
+                  onClick={() => void triggerSnapshotPublish(true)}
+                  className="px-2 py-0.5 rounded bg-amber-600/20 border border-amber-500/40 text-amber-300 hover:bg-amber-600/30"
+                >
+                  ☁ 推至 pages-data
+                </button>
+              </div>
+            )}
+            {snapshotStatus && <span className="text-sky-300 w-full">{snapshotStatus}</span>}
+          </div>
+        )}
+
+        {/* Row 2: 10-Metric Market Strip (Z Fold 6 5-breakpoint responsive grid) */}
+        <div className="header-metrics-grid grid grid-cols-5 sm:grid-cols-10 gap-1.5 bg-terminal-bg/60 border border-terminal-border/80 rounded px-2.5 py-1 text-[11px] font-mono tabular-nums">
           <div><span className="text-terminal-muted block text-[10px]">開盤</span><span className="text-terminal-text">{open || '--'}</span></div>
           <div><span className="text-terminal-muted block text-[10px]">最高</span><span className="text-terminal-up">{high || '--'}</span></div>
           <div><span className="text-terminal-muted block text-[10px]">最低</span><span className="text-terminal-down">{low || '--'}</span></div>
@@ -233,8 +318,8 @@ export function TopHeader() {
           <div><span className="text-terminal-muted block text-[10px]">漲跌</span><span className={diff >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{diff >= 0 ? `+${diff.toFixed(2)}` : diff.toFixed(2)}</span></div>
           <div><span className="text-terminal-muted block text-[10px]">昨收盤</span><span className="text-terminal-text">{prevClose || '--'}</span></div>
           <div><span className="text-terminal-muted block text-[10px]">成交值</span><span className="text-terminal-text">{lastBar?.amount ? `${(lastBar.amount / 1e8).toFixed(1)}億` : '--'}</span></div>
-          <div><span className="text-terminal-muted block text-[10px]">倉儲標的</span><span className="text-sky-300">{health?.warehouse?.symbolsWithBars ?? '--'}檔</span></div>
-          <div><span className="text-terminal-muted block text-[10px]">指標外掛</span><span className="text-emerald-300">{health?.indicator_plugins?.length ?? 15}組</span></div>
+          <div><span className="text-terminal-muted block text-[10px]">本益比</span><span className="text-sky-300">{latestFund?.pe != null ? latestFund.pe.toFixed(1) : '--'}</span></div>
+          <div><span className="text-terminal-muted block text-[10px]">殖利率</span><span className="text-emerald-300">{latestFund?.yieldRate != null ? `${latestFund.yieldRate.toFixed(2)}%` : '--'}</span></div>
         </div>
       </div>
     </header>

@@ -20,14 +20,82 @@
 
 :root {
   color-scheme: dark;
-  --limit-up-bg: #ef4444;
+  --limit-up-bg: #ff1744;
   --limit-up-text: #ffffff;
-  --limit-down-bg: #10b981;
-  --limit-down-text: #ffffff;
+  --limit-down-bg: #00c853;
+  --limit-down-text: #0b0e14;
 }
 
 body {
   font-family: var(--font-sans);
   background-color: var(--color-terminal-bg);
   color: var(--color-terminal-text);
+  overflow-x: clip;
+}
+
+/* Spec-aligned Limit-Up / Limit-Down Glow Pills */
+.limit-up-pill {
+  background-color: var(--limit-up-bg);
+  color: var(--limit-up-text);
+  box-shadow: 0 0 12px rgba(255, 23, 68, 0.55);
+}
+
+.limit-down-pill {
+  background-color: var(--limit-down-bg);
+  color: var(--limit-down-text);
+  box-shadow: 0 0 12px rgba(0, 200, 83, 0.55);
+}
+
+/* ===== Spec-aligned 5-Breakpoint Responsive Matrix (Desktop -> Tablet -> Z Fold 6 Unfolded -> Cover 344px) ===== */
+
+/* 1. Desktop >= 1280px: isolate custom desktop widths */
+@media (min-width: 1280px) {
+  .desktop-split-left {
+    flex: 0 0 var(--desktop-left-width, 66.5%);
+  }
+}
+
+/* 2. Tablet landscape 1024px ~ 1279px: 61.6% / 37.6% */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .desktop-split-left {
+    flex: 0 0 61.6%;
+  }
+}
+
+/* 3. Tablet portrait 768px ~ 1023px: 5x2 metrics grid */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .header-metrics-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+}
+
+/* 4. Galaxy Z Fold 6 Unfolded (~690px) 560px ~ 767px: 5x2 metrics + zero horizontal overflow */
+@media (min-width: 560px) and (max-width: 767px) {
+  html,
+  body {
+    max-width: 100vw;
+    overflow-x: clip;
+  }
+  .header-metrics-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+}
+
+/* 5. Galaxy Z Fold 6 Cover Screen (344px) <= 479px: 3-col metrics, 138px selector, 18px price */
+@media (max-width: 479px) {
+  html,
+  body {
+    max-width: 100vw;
+    overflow-x: clip;
+  }
+  .header-metrics-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  .zfold-cover-selector {
+    max-width: 138px !important;
+  }
+  .zfold-cover-price {
+    font-size: 18px !important;
+    line-height: 1.2 !important;
+  }
 }

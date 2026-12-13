@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLongPressUnlock } from '@/hooks/useLongPressUnlock';
 import {
   drawCandlesticksLayer,
   drawCrosshairLayer,
@@ -10,6 +11,14 @@ import {
 } from './layers';
 import { computeChartViewport } from './viewport';
 import { DrawToolType, SubchartType, useDashboardStore } from '@/stores/dashboardStore';
+
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+function formatDateWithWeekday(iso?: string): string {
+  if (!iso) return '--/--/--';
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${iso} (${WEEKDAYS[d.getDay()]})`;
+}
 
 const TIMEFRAMES = ['1m', '3m', '5m', '10m', '15m', '30m', '60m', '1D', '1W', '1M'];
 const SUBCHART_OPTIONS: Array<{ value: SubchartType; label: string }> = [
@@ -55,10 +64,12 @@ export function FinancialChart() {
     viewEndOffset,
     hoverIndex,
     crosshairEnabled,
+    crosshairLocked,
     subSlots,
     maConfigs,
     flagshipVis,
     bestMaOptMode,
+    bestMaUsePlateau,
     rsCondDisabled,
     rsModalOpen,
     activeDrawTool,
@@ -75,6 +86,7 @@ export function FinancialChart() {
     setViewEndOffset,
     setHoverIndex,
     toggleCrosshair,
+    toggleCrosshairLock,
     toggleFullFrame,
     setSubSlot,
     addSubSlot,
@@ -82,6 +94,7 @@ export function FinancialChart() {
     updateMaConfig,
     toggleFlagship,
     setBestMaOptMode,
+    toggleBestMaPlateau,
     toggleRsModal,
     toggleRsCond,
     setAllRsConds,
@@ -99,6 +112,28 @@ export function FinancialChart() {
   const [drawer, setDrawer] = useState<'none' | 'flagship' | 'subchart' | 'draw'>('none');
   const dragStartRef = useRef<{ x: number; offset: number } | null>(null);
   const pendingDrawP1Ref = useRef<{ index: number; price: number } | null>(null);
+  const { hud: longPressHud, startHold, checkMove } = useLongPressUnlock(1000);
+  const [badgePos, setBadgePos] = useState<{ left: number; bottomPct: number }>({ left: 12, bottomPct: 39 });
+
+  // Keyboard shortcuts: Esc exits full-frame, Left/Right (+Shift x5) steps crosshair bar-by-bar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.key === 'Escape' && fullFrame) {
+        toggleFullFrame();
+        return;
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && bars.length > 0) {
+        e.preventDefault();
+        const step = e.shiftKey ? 5 : 1;
+        const cur = hoverIndex ?? bars.length - 1;
+        const next = Math.max(0, Math.min(bars.length - 1, cur + (e.key === 'ArrowLeft' ? -step : step)));
+        setHoverIndex(next);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fullFrame, toggleFullFrame, bars.length, hoverIndex, setHoverIndex]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -247,7 +282,7 @@ export function FinancialChart() {
       setViewEndOffset(Math.min(Math.max(0, bars.length - 20), Math.max(0, dragStartRef.current.offset + barDelta)));
       return;
     }
-    if (crosshairEnabled && bars.length > 0) {
+    if (crosshairEnabled && !crosshairLocked && bars.length > 0) {
       setHoverIndex(viewport.xToIndex(x));
     }
   };
@@ -275,7 +310,7 @@ export function FinancialChart() {
       <div className="px-2.5 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 font-mono">
           <span className="px-2 py-0.5 rounded bg-terminal-bg border border-terminal-border text-white font-bold">
-            {activeBar?.tradeDate ?? '--/--/--'}
+            {formatDateWithWeekday(activeBar?.tradeDate)}
           </span>
           {activeBar && (
             <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
@@ -458,6 +493,10 @@ export function FinancialChart() {
                 {txt}
               </button>
             ))}
+            <label className="flex items-center gap-1 ml-2 text-[11px] cursor-pointer text-sky-300">
+              <input type="checkbox" checked={bestMaUsePlateau} onChange={() => void toggleBestMaPlateau()} />
+              高原代表
+            </label>
           </div>
         </div>
       )}
@@ -601,32 +640,77 @@ export function FinancialChart() {
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onClick={() => {
+            if (activeDrawTool === 'pointer' && crosshairEnabled) toggleCrosshairLock();
+          }}
+          onDoubleClick={() => {
+            if (activeDrawTool === 'pointer') toggleCrosshair();
+          }}
           onPointerLeave={() => {
             dragStartRef.current = null;
-            setHoverIndex(null);
+            if (!crosshairLocked) setHoverIndex(null);
           }}
           onWheel={handleWheel}
-          className="w-full h-full block cursor-crosshair touch-none"
+          className="w-full h-full block cursor-crosshair touch-manipulation"
         />
 
-        {/* Crosshair Real-Time Diagnostic HUD */}
+        {/* Spec 1-second Continuous Long-Press Anti-Accidental-Trigger HUD */}
+        {longPressHud.active && (
+          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-full bg-slate-900/95 border border-amber-400/60 text-xs font-mono text-amber-200 shadow-2xl">
+            {longPressHud.unlocked
+              ? `✓ 已長壓滿 1 秒，放開或拖曳「${longPressHud.label}」`
+              : `⏳ 左鍵長壓 1 秒解鎖「${longPressHud.label}」(還需 ${longPressHud.remainingSec.toFixed(1)}s)`}
+          </div>
+        )}
+
+        {/* Full 5-Section Crosshair Real-Time Diagnostic Card */}
         {crosshairEnabled && hoverIndex !== null && activeBar && (
-          <div className="pointer-events-none absolute left-3 top-2 z-10 rounded border border-slate-700 bg-terminal-bg/92 px-2.5 py-1.5 text-[11px] font-mono shadow-lg space-y-0.5">
-            <div className="text-white font-semibold">
-              {activeBar.tradeDate} · 收 {activeBar.close} ({diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%)
+          <div className="pointer-events-none absolute left-3 top-2 z-10 w-64 rounded border border-slate-700 bg-terminal-bg/94 px-2.5 py-2 text-[10px] font-mono shadow-xl space-y-1">
+            {/* 1. Date + Lock Indicator */}
+            <div className="flex items-center justify-between border-b border-terminal-border pb-0.5 text-white font-semibold">
+              <span>{formatDateWithWeekday(activeBar.tradeDate)}</span>
+              {crosshairLocked && <span className="text-amber-300">📌鎖定</span>}
             </div>
-            <div className="flex gap-2.5 text-[10px]">
+            {/* 2. OHLCV */}
+            <div className="grid grid-cols-2 gap-x-2 text-[10px]">
+              <span>開 {activeBar.open} / 收 <b className={diff >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{activeBar.close}</b></span>
+              <span>幅 <b className={diff >= 0 ? 'text-terminal-up' : 'text-terminal-down'}>{diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%</b></span>
+              <span>高 <b className="text-terminal-up">{activeBar.high}</b> / 低 <b className="text-terminal-down">{activeBar.low}</b></span>
+              <span>量 <b className="text-amber-300">{Math.round(activeBar.volume).toLocaleString()}</b></span>
+            </div>
+            {/* 3. Price & MA Bias */}
+            <div className="border-t border-terminal-border/60 pt-1 text-slate-300">
+              <span>K棒：{activeBar.close >= activeBar.open ? '紅K買氣' : '黑K賣壓'}</span>
+              {bma?.latestMaValue && (
+                <span className="ml-2 text-amber-300">
+                  乖離 {(((activeBar.close - bma.latestMaValue) / bma.latestMaValue) * 100).toFixed(1)}%
+                </span>
+              )}
+            </div>
+            {/* 4. Flagship Summary */}
+            <div className="border-t border-terminal-border/60 pt-1 flex flex-wrap gap-1.5">
               <span className={hoverSt === 1 ? 'text-emerald-400' : 'text-red-400'}>
-                SuperTrend:{hoverSt === 1 ? '多' : '空'}
+                ST:{hoverSt === 1 ? '多' : '空'}
               </span>
+              <span className="text-sky-300">
+                趨勢區:{indicators.double_river?.trendBlocks?.[activeIdx] ?? '-'}
+              </span>
+              {aiDiagnosis && (
+                <span className={aiDiagnosis.aiScore >= 0 ? 'text-terminal-up font-bold' : 'text-terminal-down font-bold'}>
+                  AI:{aiDiagnosis.aiScore}({aiDiagnosis.signal.toUpperCase()})
+                </span>
+              )}
+            </div>
+            {/* 5. Subchart Summary */}
+            <div className="border-t border-terminal-border/60 pt-1 flex flex-wrap gap-2">
               {hoverTower && (
                 <span className={hoverTower.trend === 1 ? 'text-red-400' : 'text-emerald-400'}>
-                  寶塔:{hoverTower.trend === 1 ? '紅' : '綠'}(狀態{hoverTower.stateCode})
+                  寶塔:{hoverTower.trend === 1 ? '紅' : '綠'}(態{hoverTower.stateCode})
                 </span>
               )}
               {hoverBbp && (
                 <span className="text-cyan-300">
-                  RSI:{hoverBbp.rsi1} / BBP:{hoverBbp.bbpAsRsi}
+                  RSI:{hoverBbp.rsi1} BBP:{hoverBbp.bbpAsRsi}
                 </span>
               )}
             </div>
@@ -649,11 +733,30 @@ export function FinancialChart() {
           </div>
         )}
 
-        {/* V44 Best Auto MA Summary Card */}
+        {/* V44 Best Auto MA Summary Card (1-second continuous long-press to reposition) */}
         {flagshipVis.bestAutoMa && bma?.bestMa && (
-          <div className="pointer-events-none absolute left-3 bottom-[39%] z-10 max-w-[350px] rounded border border-amber-500/40 bg-terminal-bg/90 px-2.5 py-1.5 text-[11px] font-mono shadow-lg">
-            <div className="text-amber-300 font-semibold">
-              自動 最佳均線 · MA={bma.bestMa} · 持倉:{bma.holding === 'long' ? '多單' : '空手'}
+          <div
+            style={{ left: `${badgePos.left}px`, bottom: `${badgePos.bottomPct}%` }}
+            onPointerDown={(e) => {
+              startHold('V44 最佳均線浮動卡', e.clientX, e.clientY, () => {
+                setBadgePos((prev) => ({
+                  left: prev.left === 12 ? 220 : 12,
+                  bottomPct: prev.bottomPct,
+                }));
+              });
+            }}
+            onPointerMove={(e) => checkMove(e.clientX, e.clientY)}
+            className="absolute z-10 max-w-[360px] rounded border border-amber-500/40 bg-terminal-bg/90 px-2.5 py-1.5 text-[11px] font-mono shadow-lg cursor-grab select-none"
+            title="長壓 1 秒解鎖搬移此卡片"
+          >
+            <div className="text-amber-300 font-semibold flex items-center gap-1.5">
+              <span>自動 最佳均線 · MA={bma.bestMa}</span>
+              {bma.isPlateau && (
+                <span className="px-1 rounded bg-sky-500/20 text-sky-300 text-[9px]">
+                  高原[{bma.plateauRange?.join('~')}]
+                </span>
+              )}
+              <span className="text-[10px] text-slate-300">· {bma.holding === 'long' ? '多單' : '空手'}</span>
             </div>
             <div className="text-terminal-text">
               勝率 {bma.winRate}% ({bma.wins}勝/{bma.losses}敗·{bma.trades}筆) · 報酬 {bma.totalReturnPct >= 0 ? '+' : ''}

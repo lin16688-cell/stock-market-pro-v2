@@ -10,12 +10,13 @@ import {
   SymbolBarsResponse,
   SymbolDirEntry,
 } from '@/data-hub/client';
+import { OFFLINE_KEYS, readJsonStorage, writeJsonStorage } from '@/data-hub/offlineStore';
 import { AuditRejection, CanonicalEnvelope, CanonicalQuote } from '@/data-hub/schemas';
 
 export type RightCardMode = 'xq_groups' | 'inst' | 'special' | 'watchlist' | 'global' | 'screener';
 export type SubchartType = 'tower' | 'bbp_rsi' | 'rs_macd' | 'vol' | 'macd' | 'rsi';
 export type ChartViewMode = 'kline' | 'intraday';
-export type LayoutPreset = 'classic' | 'wide_chart' | 'swapped';
+export type LayoutPreset = 'classic' | 'wide_chart' | 'grid2x2' | 'swapped';
 
 export type DrawToolType =
   | 'pointer'
@@ -57,6 +58,16 @@ export interface ChartDrawing {
   };
 }
 
+export interface TickTapeEntry {
+  ts: number;
+  timeStr: string;
+  price: number;
+  diff: number;
+  volume: number;
+  side: 'outer' | 'inner' | 'flat';
+  source: string;
+}
+
 export interface FlagshipVisibility {
   supertrend: boolean;
   kdjSwing: boolean;
@@ -72,9 +83,12 @@ export interface FlagshipVisibility {
 interface DashboardState {
   // Channel & Audit
   connectionState: ConnectionState;
+  dataOrigin: SymbolBarsResponse['dataOrigin'] | null;
   health: HealthReport | null;
   quarantine: AuditRejection[];
   auditDrawerOpen: boolean;
+  bridgeBarOpen: boolean;
+  snapshotStatus: string | null;
 
   // Symbol & Data
   currentSymbol: string;
@@ -93,9 +107,11 @@ interface DashboardState {
   indicators: Record<string, any>;
   aiDiagnosis: SymbolBarsResponse['aiDiagnosis'] | null;
   liveQuotes: Record<string, CanonicalQuote>;
+  tickTape: TickTapeEntry[];
 
-  // Directory, Watchlist & Lists
+  // Directory, History, Watchlist & Lists
   symbolDirectory: SymbolDirEntry[];
+  queryHistory: Array<{ symbol: string; name: string; market: string }>;
   watchlist: Array<{ symbol: string; market: string; name: string }>;
   xqGroups: Array<{ index: number; name: string; count: number; symbols: Array<{ symbol: string; name: string }> }>;
   selectedXqGroupIdx: number;
@@ -104,11 +120,15 @@ interface DashboardState {
   specialTab: string;
   specialRankingsData: any | null;
 
-  // Screener & Investment Report & Backtests
+  // Screener (60 Conditions + Investment Report + Backtests)
   screenerResult: any | null;
   investmentReport: any | null;
+  investReportExpanded: boolean;
   backtestHistory: Array<any>;
   screenerLoading: boolean;
+  selectedScreenerConds: string[];
+  screenerLogic: 'AND' | 'OR';
+  excludeEtf: boolean;
 
   // Indicators & Chart UI Controls
   chartViewMode: ChartViewMode;
@@ -125,6 +145,7 @@ interface DashboardState {
   maConfigs: MaConfig[];
   flagshipVis: FlagshipVisibility;
   bestMaOptMode: 0 | 1 | 2;
+  bestMaUsePlateau: boolean;
   rsCondDisabled: Record<number, boolean>;
   rsModalOpen: boolean;
 
@@ -147,6 +168,7 @@ interface DashboardState {
   toggleCrosshairLock: () => void;
   setChartViewMode: (m: ChartViewMode) => void;
   setRightCardMode: (m: RightCardMode) => void;
+  setInvestReportExpanded: (v: boolean) => void;
   setSelectedXqGroupIdx: (idx: number) => void;
   loadGlobalQuotes: (cat?: string) => Promise<void>;
   loadSpecialRankings: (tab?: string) => Promise<void>;
@@ -157,12 +179,16 @@ interface DashboardState {
   resetLayoutDefaults: () => void;
   toggleFullFrame: () => void;
   toggleAuditDrawer: () => void;
+  toggleBridgeBar: () => void;
+  applyCustomEndpoints: (apiUrl: string, workerUrl: string) => Promise<void>;
+  triggerSnapshotPublish: (pushPagesData: boolean) => Promise<void>;
   setSubSlot: (slotIdx: number, type: SubchartType) => void;
   addSubSlot: () => void;
   removeSubSlot: (slotIdx: number) => void;
   updateMaConfig: (idx: number, patch: Partial<MaConfig>) => void;
   toggleFlagship: (key: keyof FlagshipVisibility) => void;
   setBestMaOptMode: (mode: 0 | 1 | 2) => Promise<void>;
+  toggleBestMaPlateau: () => Promise<void>;
   toggleRsModal: () => void;
   toggleRsCond: (condNum: number) => void;
   setAllRsConds: (enabled: boolean) => void;
@@ -173,7 +199,14 @@ interface DashboardState {
   undoDrawing: () => Promise<void>;
   clearDrawings: () => Promise<void>;
   toggleWatchlist: (symbol: string, name: string, market: string) => Promise<void>;
-  runScreener: (mode: 'ai_buy' | 'ai_sell' | 'all', sensitivity: 'strict' | 'normal' | 'loose', backtestDate?: string | null) => Promise<void>;
+  setSelectedScreenerConds: (conds: string[]) => void;
+  setScreenerLogic: (logic: 'AND' | 'OR') => void;
+  setExcludeEtf: (v: boolean) => void;
+  runScreener: (
+    mode: 'ai_buy' | 'ai_sell' | 'all' | 'custom',
+    sensitivity: 'strict' | 'normal' | 'loose',
+    backtestDate?: string | null,
+  ) => Promise<void>;
   loadInvestmentReport: () => Promise<void>;
   loadBacktestHistory: () => Promise<void>;
   deleteBacktestRecord: (id: string) => Promise<void>;
@@ -190,9 +223,12 @@ function persistLayoutScope(leftWidthPct: number, fontScalePct: number, layoutPr
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({
   connectionState: 'offline',
+  dataOrigin: null,
   health: null,
   quarantine: [],
   auditDrawerOpen: false,
+  bridgeBarOpen: false,
+  snapshotStatus: null,
 
   currentSymbol: '2330',
   currentName: '台積電',
@@ -210,8 +246,15 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   indicators: {},
   aiDiagnosis: null,
   liveQuotes: {},
+  tickTape: [],
 
   symbolDirectory: [],
+  queryHistory: readJsonStorage(OFFLINE_KEYS.queryHistory, [
+    { symbol: '2330', name: '台積電', market: 'tse' },
+    { symbol: 'TAIEX', name: '加權指數', market: 'idx' },
+    { symbol: 'TPEX', name: '櫃買指數', market: 'idx' },
+    { symbol: 'FITXN*1', name: '台指期近全', market: 'fut' },
+  ]),
   watchlist: [],
   xqGroups: [],
   selectedXqGroupIdx: 0,
@@ -222,14 +265,18 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
 
   screenerResult: null,
   investmentReport: null,
+  investReportExpanded: false,
   backtestHistory: [],
   screenerLoading: false,
+  selectedScreenerConds: [],
+  screenerLogic: 'AND',
+  excludeEtf: false,
 
   chartViewMode: 'kline',
   rightCardMode: 'xq_groups',
   layoutLocked: true,
   layoutPreset: 'classic',
-  leftWidthPct: 67,
+  leftWidthPct: 66.5,
   fontScalePct: 100,
   fullFrame: false,
   crosshairEnabled: true,
@@ -254,6 +301,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     bestAutoMa: true,
   },
   bestMaOptMode: 1,
+  bestMaUsePlateau: true,
   rsCondDisabled: {},
   rsModalOpen: false,
 
@@ -274,12 +322,34 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       mainChannelClient.onAuditedBatch((batch: CanonicalEnvelope[]) => {
         set((s) => {
           const nextQuotes = { ...s.liveQuotes };
+          let nextTape = s.tickTape;
           for (const env of batch) {
             if (env.channel === 'quote') {
-              nextQuotes[env.symbol] = env.payload as CanonicalQuote;
+              const q = env.payload as CanonicalQuote;
+              const prevQ = nextQuotes[env.symbol];
+              nextQuotes[env.symbol] = q;
+              if (env.symbol === s.currentSymbol) {
+                const prevPx = prevQ?.price ?? q.prevClose ?? q.price;
+                const d = q.price - prevPx;
+                const side: TickTapeEntry['side'] = d > 0 ? 'outer' : d < 0 ? 'inner' : 'flat';
+                const dt = new Date(env.exchangeTs || Date.now());
+                const timeStr = dt.toTimeString().slice(0, 8);
+                nextTape = [
+                  {
+                    ts: env.exchangeTs,
+                    timeStr,
+                    price: q.price,
+                    diff: q.prevClose ? q.price - q.prevClose : d,
+                    volume: q.volume,
+                    side,
+                    source: env.source,
+                  },
+                  ...nextTape,
+                ].slice(0, 60);
+              }
             }
           }
-          return { liveQuotes: nextQuotes };
+          return { liveQuotes: nextQuotes, tickTape: nextTape };
         });
       });
       mainChannelClient.connect();
@@ -305,7 +375,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       xqGroups: xq.groups || [],
       specialRankingsData: special,
       globalQuotesData: globalData,
-      leftWidthPct: typeof layoutSaved.leftWidthPct === 'number' ? layoutSaved.leftWidthPct : 67,
+      leftWidthPct: typeof layoutSaved.leftWidthPct === 'number' ? layoutSaved.leftWidthPct : 66.5,
       fontScalePct: typeof layoutSaved.fontScalePct === 'number' ? layoutSaved.fontScalePct : 100,
       layoutPreset: (layoutSaved.layoutPreset as LayoutPreset) || 'classic',
       quarantine: [...canonicalDataBus.getQuarantine()],
@@ -321,21 +391,30 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     const resolvedName = name || dirHit?.name || sym;
     const resolvedMarket = market || dirHit?.market || 'tse';
 
+    const nextHistory = [
+      { symbol: sym, name: resolvedName, market: resolvedMarket },
+      ...get().queryHistory.filter((h) => h.symbol !== sym),
+    ].slice(0, 150);
+    writeJsonStorage(OFFLINE_KEYS.queryHistory, nextHistory);
+
     set({
       currentSymbol: sym,
       currentName: resolvedName,
       currentMarket: resolvedMarket,
+      queryHistory: nextHistory,
+      tickTape: [],
       loadingBars: true,
       loadError: null,
       viewEndOffset: 0,
       hoverIndex: null,
+      crosshairLocked: false,
     });
 
     mainChannelClient.subscribeSymbol(sym, resolvedMarket);
 
     try {
       const [resp, drawings, health] = await Promise.all([
-        mainChannelClient.fetchSymbolBars(sym, get().timeframe, get().adjMode, 300),
+        mainChannelClient.fetchSymbolBars(sym, get().timeframe, get().adjMode, 300, resolvedMarket),
         mainChannelClient.fetchDrawings(sym, get().timeframe),
         mainChannelClient.fetchHealth(),
       ]);
@@ -346,6 +425,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         fundamentals: resp.fundamentals,
         indicators: resp.indicators || {},
         aiDiagnosis: resp.aiDiagnosis || null,
+        dataOrigin: resp.dataOrigin || null,
         drawings: drawings.map((d) => ({
           id: d.id,
           symbol: sym,
@@ -357,6 +437,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         loadingBars: false,
       });
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
       set({
         loadingBars: false,
         loadError: err instanceof Error ? err.message : '載入失敗',
@@ -377,17 +458,18 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   setVisibleCount: (n) => set({ visibleCount: Math.max(20, Math.min(500, n)) }),
   setViewEndOffset: (offset) => set({ viewEndOffset: Math.max(0, offset) }),
   setHoverIndex: (idx) => set({ hoverIndex: idx }),
-  toggleCrosshair: () => set((s) => ({ crosshairEnabled: !s.crosshairEnabled })),
+  toggleCrosshair: () => set((s) => ({ crosshairEnabled: !s.crosshairEnabled, crosshairLocked: false })),
   toggleCrosshairLock: () => set((s) => ({ crosshairLocked: !s.crosshairLocked })),
   setChartViewMode: (chartViewMode) => set({ chartViewMode }),
 
   setRightCardMode: (rightCardMode) => {
-    set({ rightCardMode });
+    set({ rightCardMode, investReportExpanded: false });
     if (rightCardMode === 'global') void get().loadGlobalQuotes(get().globalCategory);
     if (rightCardMode === 'special') void get().loadSpecialRankings(get().specialTab);
     if (rightCardMode === 'screener') void get().loadBacktestHistory();
   },
 
+  setInvestReportExpanded: (investReportExpanded) => set({ investReportExpanded }),
   setSelectedXqGroupIdx: (selectedXqGroupIdx) => set({ selectedXqGroupIdx }),
 
   loadGlobalQuotes: async (cat) => {
@@ -407,13 +489,13 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   toggleLayoutLock: () => set((s) => ({ layoutLocked: !s.layoutLocked })),
 
   setLayoutPreset: (layoutPreset) => {
-    const leftWidthPct = layoutPreset === 'wide_chart' ? 74 : 67;
+    const leftWidthPct = layoutPreset === 'wide_chart' ? 74 : layoutPreset === 'grid2x2' ? 50 : 66.5;
     set({ layoutPreset, leftWidthPct });
     persistLayoutScope(leftWidthPct, get().fontScalePct, layoutPreset);
   },
 
   setLeftWidthPct: (pct) => {
-    const clamped = Math.max(50, Math.min(78, pct));
+    const clamped = Math.max(48, Math.min(78, pct));
     set({ leftWidthPct: clamped });
     persistLayoutScope(clamped, get().fontScalePct, get().layoutPreset);
   },
@@ -425,12 +507,28 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   resetLayoutDefaults: () => {
-    set({ layoutPreset: 'classic', leftWidthPct: 67, fontScalePct: 100 });
-    persistLayoutScope(67, 100, 'classic');
+    set({ layoutPreset: 'classic', leftWidthPct: 66.5, fontScalePct: 100 });
+    persistLayoutScope(66.5, 100, 'classic');
   },
 
   toggleFullFrame: () => set((s) => ({ fullFrame: !s.fullFrame })),
   toggleAuditDrawer: () => set((s) => ({ auditDrawerOpen: !s.auditDrawerOpen })),
+  toggleBridgeBar: () => set((s) => ({ bridgeBarOpen: !s.bridgeBarOpen })),
+
+  applyCustomEndpoints: async (apiUrl, workerUrl) => {
+    await mainChannelClient.configureEndpoints(apiUrl, workerUrl);
+    await get().bootstrap();
+  },
+
+  triggerSnapshotPublish: async (pushPagesData) => {
+    set({ snapshotStatus: pushPagesData ? '正在打包並推送至 pages-data...' : '正在擷取 XQ 靜態快照...' });
+    try {
+      const res = await mainChannelClient.publishStaticSnapshot(pushPagesData);
+      set({ snapshotStatus: `✅ ${res.output || '靜態快照已更新'}` });
+    } catch (err) {
+      set({ snapshotStatus: `⚠ ${err instanceof Error ? err.message : '發布失敗'}` });
+    }
+  },
 
   setSubSlot: (slotIdx, type) =>
     set((s) => {
@@ -439,11 +537,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       return { subSlots: next };
     }),
 
-  addSubSlot: () =>
-    set((s) => (s.subSlots.length < 3 ? { subSlots: [...s.subSlots, 'rs_macd'] } : s)),
-
-  removeSubSlot: (slotIdx) =>
-    set((s) => ({ subSlots: s.subSlots.filter((_, i) => i !== slotIdx) })),
+  addSubSlot: () => set((s) => (s.subSlots.length < 3 ? { subSlots: [...s.subSlots, 'rs_macd'] } : s)),
+  removeSubSlot: (slotIdx) => set((s) => ({ subSlots: s.subSlots.filter((_, i) => i !== slotIdx) })),
 
   updateMaConfig: (idx, patch) =>
     set((s) => ({
@@ -457,9 +552,24 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
 
   setBestMaOptMode: async (mode) => {
     set({ bestMaOptMode: mode });
-    const res = await mainChannelClient.computeCustomIndicators(
+    const res = await mainChannelClient.computeIndicatorsOfflineOrApi(
       get().currentSymbol,
-      { best_auto_ma: { optMode: mode } },
+      get().bars,
+      { best_auto_ma: { optMode: mode, usePlateau: get().bestMaUsePlateau } },
+      get().adjMode,
+    );
+    if (res?.indicators) {
+      set({ indicators: res.indicators, aiDiagnosis: res.aiDiagnosis || get().aiDiagnosis });
+    }
+  },
+
+  toggleBestMaPlateau: async () => {
+    const next = !get().bestMaUsePlateau;
+    set({ bestMaUsePlateau: next });
+    const res = await mainChannelClient.computeIndicatorsOfflineOrApi(
+      get().currentSymbol,
+      get().bars,
+      { best_auto_ma: { optMode: get().bestMaOptMode, usePlateau: next } },
       get().adjMode,
     );
     if (res?.indicators) {
@@ -499,21 +609,24 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   removeDrawing: async (id) => {
+    const sym = get().currentSymbol;
+    const tf = get().timeframe;
     set((s) => ({ drawings: s.drawings.filter((x) => x.id !== id) }));
-    await mainChannelClient.deleteDrawing(id);
+    await mainChannelClient.deleteDrawing(id, sym, tf);
   },
 
   undoDrawing: async () => {
     const list = get().drawings;
     if (!list.length) return;
-    const last = list[list.length - 1];
-    await get().removeDrawing(last.id);
+    await get().removeDrawing(list[list.length - 1].id);
   },
 
   clearDrawings: async () => {
     const list = get().drawings;
+    const sym = get().currentSymbol;
+    const tf = get().timeframe;
     set({ drawings: [] });
-    await Promise.all(list.map((d) => mainChannelClient.deleteDrawing(d.id)));
+    await Promise.all(list.map((d) => mainChannelClient.deleteDrawing(d.id, sym, tf)));
   },
 
   toggleWatchlist: async (symbol, name, market) => {
@@ -525,6 +638,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     await mainChannelClient.saveWatchlist(next);
   },
 
+  setSelectedScreenerConds: (selectedScreenerConds) => set({ selectedScreenerConds }),
+  setScreenerLogic: (screenerLogic) => set({ screenerLogic }),
+  setExcludeEtf: (excludeEtf) => set({ excludeEtf }),
+
   runScreener: async (mode, sensitivity, backtestDate = null) => {
     set({ screenerLoading: true });
     try {
@@ -533,6 +650,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         sensitivity,
         backtestDate,
         adj: get().adjMode,
+        conditions: mode === 'custom' ? get().selectedScreenerConds : undefined,
+        logic: get().screenerLogic,
+        excludeEtf: get().excludeEtf,
       });
       set({ screenerResult: res, screenerLoading: false });
       if (backtestDate) void get().loadBacktestHistory();
@@ -542,7 +662,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   loadInvestmentReport: async () => {
-    set({ screenerLoading: true });
+    set({ screenerLoading: true, investReportExpanded: true });
     try {
       const rep = await mainChannelClient.runInvestmentReport(get().adjMode);
       set({ investmentReport: rep, screenerLoading: false });

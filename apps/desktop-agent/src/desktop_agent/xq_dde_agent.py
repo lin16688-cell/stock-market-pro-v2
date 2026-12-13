@@ -68,10 +68,15 @@ class XqDdePushAgent:
         api_base_url: str = "http://127.0.0.1:8765",
         services: tuple[str, ...] = ("XQLite", "XQ"),
         poll_interval: float = 1.0,
+        auto_snapshot_interval_sec: float = 900.0,
+        auto_push_pages_data: bool = False,
     ) -> None:
         self.api_base_url = api_base_url.rstrip("/")
         self.services = services
         self.poll_interval = max(0.3, poll_interval)
+        self.auto_snapshot_interval_sec = max(60.0, auto_snapshot_interval_sec)
+        self.auto_push_pages_data = auto_push_pages_data
+        self._last_snapshot_ts = 0.0
         self._running = False
 
     def poll_symbol_dde(self, dde: Win32DDEClient, symbol: str, market: str) -> dict[str, Any] | None:
@@ -144,6 +149,17 @@ class XqDdePushAgent:
                                 pass
                     if not any_ok:
                         dde.disconnect()
+                    elif time.monotonic() - self._last_snapshot_ts >= self.auto_snapshot_interval_sec:
+                        self._last_snapshot_ts = time.monotonic()
+                        try:
+                            await client.post(
+                                f"{self.api_base_url}/api/v2/snapshot/publish",
+                                json={"pushPagesData": self.auto_push_pages_data, "maxSymbols": 80},
+                                timeout=60.0,
+                            )
+                            logger.info("Auto-captured XQ static snapshot successfully.")
+                        except Exception as snap_err:
+                            logger.debug("Auto-snapshot skipped: %s", snap_err)
                     await asyncio.sleep(self.poll_interval)
         finally:
             dde.close()
